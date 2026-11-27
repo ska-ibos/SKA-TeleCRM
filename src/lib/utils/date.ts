@@ -59,3 +59,11 @@ export function timeAgo(iso: string) {
   if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
   return `${Math.floor(s / 86400)}d ago`;
 }
+
+/** Pending reminders are shown in these groups, by due time in the browser's time zone. */
+export function dueGroup(dueAt: string, now: Date): "Overdue" | "Today" | "Upcoming" {
+  const due = new Date(dueAt);
+  if (due.getTime() <= now.getTime()) return "Overdue";
+  const endOfToday = new Date(now); endOfToday.setHours(23, 59, 59, 999);
+  return due.getTime() <= endOfToday.getTime() ? "Today" : "Upcoming";
+}

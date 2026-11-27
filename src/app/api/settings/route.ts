@@ -8,6 +8,7 @@ import { can } from "@/lib/auth/permissions";
 import { getProvider } from "@/lib/telephony/provider.factory";
 import { isSupabaseConfigured } from "@/lib/data/store";
 import { whatsappEnabled } from "@/lib/notify/whatsapp";
+import { driveEnabled, driveProblem } from "@/lib/storage/google-drive";
 
 export const GET = api(async () => {
   const { store, user } = await apiCtx();
@@ -19,12 +20,15 @@ export const GET = api(async () => {
       dataMode: isSupabaseConfigured() ? "supabase" : "demo (in-memory)",
       telephony: provider.name, telephonyConfigured: provider.isConfigured(),
       whatsapp: whatsappEnabled(),
+      recordingsDrive: driveEnabled(),
+      // "not configured", or what is wrong with the settings (names the variable, never its value)
+      recordingsDriveProblem: driveProblem(),
     },
   });
 });
 
-/** Keys added by migration 20261119000001; older databases reject them until it is applied. */
-const NEW_KEYS = new Set(["dept_miss_behavior", "missed_call_window_days", "parallel_ring_max"]);
+/** Keys added by migrations 20261119000001 and 20261127000001; older databases reject them until applied. */
+const NEW_KEYS = new Set(["dept_miss_behavior", "missed_call_window_days", "parallel_ring_max", "hold_queue"]);
 
 export const PUT = api(async (req) => {
   const { store, user } = await apiCtx("settings:write");

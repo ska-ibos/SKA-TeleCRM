@@ -6,7 +6,7 @@ import { usePagination } from "@/hooks/usePagination";
 import { apiFetch, ApiError, useApi } from "@/hooks/useApi";
 import { useUser } from "../layout/UserContext";
 import { teamMemberSchema } from "@/lib/validations";
-import { PhoneInput, Select, fieldError, phoneError, phoneHint, zodErrors, type Option } from "../common/form";
+import { MultiSelect, PhoneInput, Select, fieldError, phoneError, phoneHint, zodErrors, type Option } from "../common/form";
 import { ROLE_LABELS } from "@/lib/constants";
 import { formatPhone } from "@/lib/utils/phone";
 import type { Department, EmployeeDirectoryEntry, TeamMember } from "@/types";
@@ -153,14 +153,9 @@ export function TeamManager() {
           <div className="sm:col-span-2">
             <span className="label">Departments <span className="font-normal text-slate-500">— callers pressing these IVR keys can reach this member</span></span>
             {depts.loading && !depts.data ? <p className="text-xs text-slate-500">Loading departments…</p> : (
-              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
-                {assignable.map((d) => (
-                  <label key={d.id} className="flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200/80 px-2.5 py-2 text-sm transition duration-200 hover:border-brand-200 has-[:checked]:border-brand-500 has-[:checked]:bg-brand-50/70">
-                    <input type="checkbox" checked={deptIds.includes(d.id)} onChange={(e) => setDeptIds((x) => (e.target.checked ? [...x, d.id] : x.filter((i) => i !== d.id)))} />
-                    <span className="font-mono text-xs text-slate-500">{d.ivr_key}</span><span className="truncate">{d.name}</span>{!d.is_active && <span className="text-[10px] text-slate-400">(off)</span>}
-                  </label>
-                ))}
-              </div>
+              <MultiSelect value={deptIds} onChange={(ids) => { setDeptIds(ids); setErrors((e) => ({ ...e, department_ids: "" })); }} max={20}
+                invalid={!!errors.department_ids} aria-label="Departments" placeholder="Select a department to add…"
+                options={assignable.map((d) => ({ value: d.id, label: `${d.ivr_key} · ${d.name}${d.is_active ? "" : " (off)"}`, hint: d.kind === "crm" ? "CRM desk (key 1)" : `IVR key ${d.ivr_key}`, keywords: String(d.ivr_key) }))} />
             )}
             {errors.department_ids && <p className="fade-in mt-1 text-xs text-rose-600">{errors.department_ids}</p>}
             {!v.is_active && deptIds.length > 0 && <p className="mt-1 text-xs text-amber-700">Inactive members stay listed in their departments but are never rung.</p>}

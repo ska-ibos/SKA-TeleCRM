@@ -37,7 +37,7 @@ describe("IVR keys", () => {
   it("invalid input re-prompts once, then CRM", async () => {
     const t = await setup();
     const s = await E.startInbound(t.ctx(MON_11AM), { from: t.phone });
-    const r1 = await E.handleInput(t.ctx(MON_11AM), s.callId, "0");
+    const r1 = await E.handleInput(t.ctx(MON_11AM), s.callId, "99"); // unknown extension (0 is the English key)
     expect(r1.action).toBe("gather");
     expect(r1.prompt).toMatch(/sahi input nahi mila/);
     const r2 = await E.handleInput(t.ctx(MON_11AM), s.callId, "");

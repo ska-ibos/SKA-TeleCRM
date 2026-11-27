@@ -54,9 +54,8 @@ export function CallDetails({ d, reload }: { d: Detail; reload: () => void }) {
     } catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
   }
   async function addNote() {
-    if (!c.client_id) return toast.error("Link this caller to a client before adding notes");
     if (!note.trim()) return toast.error("Write the note first");
-    try { await apiFetch("/api/notes", { body: { client_id: c.client_id, call_id: c.id, body: note } }); setNote(""); toast.success("Note saved"); reload(); }
+    try { await apiFetch("/api/notes", { body: { client_id: c.client_id ?? null, call_id: c.id, body: note.trim() } }); setNote(""); toast.success("Note saved"); reload(); }
     catch (e) { toast.error((e as Error).message); }
   }
 
@@ -124,10 +123,10 @@ export function CallDetails({ d, reload }: { d: Detail; reload: () => void }) {
           {d.notes.map((n) => (
             <div key={n.id} className="mb-3 flex gap-3 text-sm">
               <Avatar name={n.author_name ?? "System"} size="sm" />
-              <p><b className="font-semibold">{n.author_name ?? "System"}</b> <span className="text-xs text-slate-500">{fmtDateTime(n.created_at)}</span><br />{n.body}</p>
+              <p className="min-w-0"><b className="font-semibold">{n.author_name ?? "System"}</b> <span className="text-xs text-slate-500">{fmtDateTime(n.created_at)}</span><br /><span className="whitespace-pre-wrap break-words">{n.body}</span></p>
             </div>
           ))}
-          <textarea className="input mt-1 min-h-20" maxLength={5000} placeholder={c.client_id ? "Add a note for this call" : "Unknown caller - create the client first"} disabled={!c.client_id} value={note} onChange={(e) => setNote(e.target.value)} />
+          <textarea className="input mt-1 min-h-20" maxLength={5000} placeholder={c.client_id ? "Add a note for this call" : "Add a note for this call. It moves to the client once the caller is linked"} value={note} onChange={(e) => setNote(e.target.value)} />
           <div className="mt-2 flex items-center justify-between"><CharCount value={note} max={5000} /><Button disabled={!note.trim()} onClick={addNote}>Save note</Button></div>
         </Card>
       </div>

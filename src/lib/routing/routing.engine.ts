@@ -4,13 +4,15 @@ import type { Call, CallSession, CallTransfer, Department, DialResult, RouteStep
 import type { TelephonyProvider } from "../telephony/provider.interface";
 import { normalizePhone } from "../utils/phone";
 import { isWithinOfficeHours } from "../utils/date";
-import { DEFAULT_CONNECTING_PROMPT, DEFAULT_STICKY_PROMPT, OPERATIONS_LINE } from "../constants";
+import { DEFAULT_CONNECTING_PROMPT, DEFAULT_STICKY_PROMPT, LANGUAGE_KEY, OPERATIONS_LINE, callLanguage, mainLanguage, otherLanguage, promptsFor } from "../constants";
+import type { Prompts } from "../constants";
 import { getCrmDeskMembers, getDepartmentByKey, getDepartmentMemberIds, isDepartmentMember, loadRoutingConfig } from "./department.service";
 import { findAgentByExtension, looksLikeExtension } from "./extension.service";
 import { findStickyAgent } from "./sticky-agent.service";
 import { findLatestOutboundAgent } from "./missed-call.service";
 import { createCallbackReminder, pickCrmDesk } from "./fallback.service";
 import { findClientByPhone, identifyCaller } from "../services/client.service";
+import { completeCallbackReminders } from "../services/reminder.service";
 
 /**
  * Operations IVR routing engine. Shared by the simulator and real telephony webhooks:
@@ -65,25 +67,53 @@ export async function currentStep(ctx: EngineCtx, callId: string): Promise<Route
   const target = await agentOf(ctx, s.target_agent_id ?? s.offered_agent_id);
   const agent = target ? { id: target.id, name: target.full_name, extension: target.extension ?? null } : null;
   const base = { callId, state: s.state, trail: s.context.trail ?? [], reason: l.call.route_reason ?? "", agent };
+  const P = promptsFor(cfg.prompts, callLanguage(cfg.prompts, s.context.language));
   switch (s.state) {
-    case "greeting": return { ...base, action: "gather", prompt: cfg.prompts.greeting };
+    case "greeting": return { ...base, action: "gather", prompt: menuPrompt(cfg.prompts, s.context.language) };
     case "sticky_offer": {
       const dept = l.call.department_id ? await ctx.store.get<Department>("departments", l.call.department_id) : null;
-      return { ...base, action: "gather_sticky", prompt: stickyPrompt(cfg.prompts.sticky_offer, target!.full_name, dept?.name ?? "") };
+      return { ...base, action: "gather_sticky", prompt: stickyPrompt(P.sticky_offer, target!.full_name, dept?.name ?? "") };
     }
     // tell the caller the agent's extension while they are rung, so they can dial it next time
-    case "dialing": return { ...base, action: "dial", prompt: connectingPrompt(cfg.prompts.connecting, target) };
+    // when the person asked for was busy, say so first ("Drashti is not available… redirected")
+    // on hold (nobody on the CRM desk free): "please stay on the line" instead of the connecting text
+    case "dialing": {
+      const next = s.context.hold ? P.hold?.trim() || undefined : connectingPrompt(P.connecting, target);
+      const said = [redirectPrompt(P.redirecting, s.context.redirectedFrom), next].filter(Boolean).join(" ");
+      return { ...base, action: "dial", prompt: said || undefined };
+    }
     case "connected": return { ...base, action: "connected" };
-    case "voicemail": return { ...base, action: "voicemail", prompt: l.call.after_hours ? cfg.prompts.after_hours : cfg.prompts.voicemail };
+    case "voicemail": return { ...base, action: "voicemail", prompt: l.call.after_hours ? P.after_hours : P.voicemail };
     default: return { ...base, action: "hangup" };
   }
 }
+
+/**
+ * The menu. Before the caller has chosen a language it is in the main language and starts
+ * with the language option ("Hindi mein baat karne ke liye 0 dabaiye."); after key 0 it is
+ * the other language's menu only.
+ * `chosen` = the language the caller switched to (session context), undefined = not switched.
+ */
+export function menuPrompt(p: Prompts, chosen: "hi" | "en" | undefined): string {
+  if (chosen) return promptsFor(p, chosen).greeting;
+  return [p.language_option, promptsFor(p, mainLanguage(p)).greeting].map((x) => x?.trim()).filter(Boolean).join(" ");
+}
+
+/** True when callers are offered the other language on key 0. */
+export const languageOffered = (p: Prompts) => !!p.language_option?.trim();
 
 /** "Connecting you to Prachi … extension 13". Nothing is said for agents without an extension. */
 export function connectingPrompt(template: string | undefined, agent: Pick<TeamMember, "full_name" | "extension"> | null): string | undefined {
   if (!agent?.extension) return undefined;
   const spoken = agent.extension.split("").join(" "); // "1 3", so TTS reads digits, not "thirteen"
   return (template || DEFAULT_CONNECTING_PROMPT).replaceAll("{name}", agent.full_name).replaceAll("{extension}", spoken);
+}
+
+/** "Drashti is not available right now, so your call is being redirected…". Nothing when not redirected or the message is empty. */
+export function redirectPrompt(template: string | undefined, name: string | null | undefined): string | undefined {
+  const t = template?.trim();
+  if (!name || !t) return undefined;
+  return t.replaceAll("{name}", name);
 }
 
 /** "GST ke liye aapki pichhli baat Hiren se hui thi…". {name} and {department} are filled in. */
@@ -157,6 +187,16 @@ export async function handleInput(ctx: EngineCtx, callId: string, rawDigits: str
   const digits = (rawDigits ?? "").replace(/[^0-9]/g, "");
   await save(ctx, l, { ivr_input: digits || null }, {}, `Input: ${digits || "(none)"}`);
 
+  // Language key: replay the menu in the other language. Not a wrong key, so no re-prompt is
+  // used up. Pressing it again after switching just replays the menu.
+  if (digits === LANGUAGE_KEY && languageOffered(cfg.prompts)) {
+    if (!l.session.context.language) {
+      const to = otherLanguage(mainLanguage(cfg.prompts));
+      await save(ctx, l, {}, { context: { language: to } }, `Key ${LANGUAGE_KEY} -> ${to === "hi" ? "Hindi" : "English"}`);
+    }
+    return currentStep(ctx, callId);
+  }
+
   // Extension (2+ digits)
   if (looksLikeExtension(digits)) {
     const agent = await findAgentByExtension(ctx.store, digits);
@@ -205,9 +245,22 @@ async function invalidInput(ctx: EngineCtx, l: Loaded, maxReprompts: number, why
     const cfg = await loadRoutingConfig(ctx.store);
     await save(ctx, l, {}, { attempts: l.session.attempts + 1 }, `${why} -> re-prompt`);
     const step = await currentStep(ctx, l.call.id);
-    return { ...step, prompt: `${cfg.prompts.reprompt} ${cfg.prompts.greeting}` };
+    const lang = l.session.context.language;
+    return { ...step, prompt: `${promptsFor(cfg.prompts, callLanguage(cfg.prompts, lang)).reprompt} ${menuPrompt(cfg.prompts, lang)}` };
   }
   return routeToCrm(ctx, l, `${why} after re-prompt -> CRM desk`);
+}
+
+/**
+ * The caller pressed nothing after the menu (or the sticky offer) was played and repeated.
+ * Live calls only: Exotel's Gather repeats the prompt itself, then takes its "no input" exit.
+ * Goes straight to the CRM desk (then voicemail), like a wrong key after the re-prompts.
+ * Any other state is a duplicate/late callback and replays the current step.
+ */
+export async function handleNoInput(ctx: EngineCtx, callId: string): Promise<RouteStep> {
+  const l = await load(ctx, callId);
+  if (l.session.state !== "greeting" && l.session.state !== "sticky_offer") return currentStep(ctx, callId);
+  return routeToCrm(ctx, l, l.session.state === "sticky_offer" ? "No choice after the sticky offer -> CRM desk" : "No input after the menu -> CRM desk");
 }
 
 export async function handleStickyChoice(ctx: EngineCtx, callId: string, digit: string): Promise<RouteStep> {
@@ -229,7 +282,11 @@ const unreachable = (ctx: EngineCtx, agent: TeamMember) => !ctx.provider.isSimul
  *    of that department, then the CRM desk;
  *  - the CRM desk -> the next free desk member, then voicemail.
  */
-interface DialPlan { fallback: "crm" | "voicemail"; pool?: "crm" | "department"; poolDept?: string | null; tried?: string[] }
+/**
+ * `redirectedFrom`: the person the caller asked for (extension, sticky agent, key 2) who was
+ * busy, offline or unreachable before ringing. The caller is told before the call moves on.
+ */
+interface DialPlan { fallback: "crm" | "voicemail"; pool?: "crm" | "department"; poolDept?: string | null; tried?: string[]; redirectedFrom?: string }
 
 async function dial(ctx: EngineCtx, l: Loaded, agent: TeamMember, reason: string, plan: DialPlan | "crm" | "voicemail"): Promise<RouteStep> {
   const p: DialPlan = typeof plan === "string" ? { fallback: plan } : plan;
@@ -237,19 +294,21 @@ async function dial(ctx: EngineCtx, l: Loaded, agent: TeamMember, reason: string
   if (!agent.is_active || agent.status !== "available" || unreachable(ctx, agent)) {
     const why = !agent.is_active ? `${agent.full_name} is inactive`
       : agent.status !== "available" ? `${agent.full_name} is ${agent.status}` : `${agent.full_name} has no phone number in TeleCRM`;
-    return nextAfter(ctx, l, { ...p, tried: [...tried, agent.id] }, `${reason}; ${why}`);
+    // only a single requested person counts (not the next member of a CRM desk or department group)
+    const redirectedFrom = p.redirectedFrom ?? (p.pool ? undefined : agent.full_name);
+    return nextAfter(ctx, l, { ...p, tried: [...tried, agent.id], redirectedFrom }, `${reason}; ${why}`);
   }
   await ctx.provider.dialAgent({ callId: l.call.id, agent, reason });
   await save(ctx, l, { routed_agent_id: agent.id, status: "connecting", route_reason: reason },
-    { state: "dialing", target_agent_id: agent.id, context: { fallback: p.fallback, pool: p.pool, poolDept: p.poolDept ?? null, tried } },
-    `${reason} (ringing${agent.extension ? `; caller told extension ${agent.extension}` : ""})`);
+    { state: "dialing", target_agent_id: agent.id, context: { fallback: p.fallback, pool: p.pool, poolDept: p.poolDept ?? null, tried, redirectedFrom: p.redirectedFrom ?? null } },
+    `${reason} (ringing${p.redirectedFrom ? `; caller told ${p.redirectedFrom} is not available` : ""}${agent.extension ? `; caller told extension ${agent.extension}` : ""})`);
   return currentStep(ctx, l.call.id);
 }
 
 /** Continue the chain after `plan.tried` failed: same department group first, else the CRM desk. */
 async function nextAfter(ctx: EngineCtx, l: Loaded, plan: DialPlan, why: string): Promise<RouteStep> {
-  if (plan.pool === "department" && plan.poolDept) return ringDepartment(ctx, l, plan.poolDept, why, plan.tried ?? []);
-  return routeToCrm(ctx, l, why.includes("CRM") ? why : `${why} -> CRM desk`, plan.tried ?? []);
+  if (plan.pool === "department" && plan.poolDept) return ringDepartment(ctx, l, plan.poolDept, why, plan.tried ?? [], plan.redirectedFrom);
+  return routeToCrm(ctx, l, why.includes("CRM") ? why : `${why} -> CRM desk`, plan.tried ?? [], plan.redirectedFrom);
 }
 
 /** Free members of a department (active, available, reachable), in a stable order. */
@@ -259,16 +318,59 @@ export async function departmentPool(ctx: EngineCtx, departmentId: string, exclu
     .filter((m) => ids.has(m.id) && !exclude.includes(m.id) && m.status === "available" && !unreachable(ctx, m));
 }
 
-async function ringDepartment(ctx: EngineCtx, l: Loaded, departmentId: string, reason: string, tried: string[]): Promise<RouteStep> {
+async function ringDepartment(ctx: EngineCtx, l: Loaded, departmentId: string, reason: string, tried: string[], redirectedFrom?: string): Promise<RouteStep> {
   const [next] = await departmentPool(ctx, departmentId, tried);
-  if (!next) return routeToCrm(ctx, l, `${reason}; no free department member -> CRM desk`, tried);
-  return dial(ctx, l, next, reason, { fallback: "crm", pool: "department", poolDept: departmentId, tried });
+  if (!next) return routeToCrm(ctx, l, `${reason}; no free department member -> CRM desk`, tried, redirectedFrom);
+  return dial(ctx, l, next, reason, { fallback: "crm", pool: "department", poolDept: departmentId, tried, redirectedFrom });
 }
 
-async function routeToCrm(ctx: EngineCtx, l: Loaded, reason: string, exclude: string[] = []): Promise<RouteStep> {
+async function routeToCrm(ctx: EngineCtx, l: Loaded, reason: string, exclude: string[] = [], redirectedFrom?: string): Promise<RouteStep> {
   const desk = await pickCrmDesk(ctx.store, exclude, { requirePhone: !ctx.provider.isSimulation });
-  if (!desk) return toVoicemail(ctx, l, `${reason}; CRM desk unavailable`);
-  return dial(ctx, l, desk, reason.includes("CRM") ? reason : `${reason} -> CRM desk`, { fallback: "voicemail", pool: "crm", tried: exclude });
+  if (!desk) return (await holdQueue(ctx, l, reason, redirectedFrom)) ?? toVoicemail(ctx, l, `${reason}; CRM desk unavailable`);
+  return dial(ctx, l, desk, reason.includes("CRM") ? reason : `${reason} -> CRM desk`, { fallback: "voicemail", pool: "crm", tried: exclude, redirectedFrom });
+}
+
+/** Most rings while on hold: one per 20 s of the allowed wait (at least 2), so numbers that fail at once cannot loop for long. */
+export const holdRingLimit = (maxWaitSec: number) => Math.max(2, Math.ceil(maxWaitSec / 20));
+
+/**
+ * Hold queue (2026-11-27). Nobody on the CRM desk is free: instead of voicemail, keep the caller
+ * on the line (they hear the hold music while phones ring) and ring the CRM desk members in turn,
+ * including those who are Busy - they may be on another call and pick up once it ends. Offline
+ * members are never rung. Ends in voicemail after `max_wait_sec` or `holdRingLimit` rings.
+ *
+ * The same person is never rung twice in a row: Exotel stops re-fetching numbers when two
+ * fetches return the same number. So a desk of one person can be held only once that person
+ * was not the last one rung.
+ * Returns null when the hold queue is off or nobody can be rung (caller goes to voicemail).
+ */
+async function holdQueue(ctx: EngineCtx, l: Loaded, reason: string, redirectedFrom?: string): Promise<RouteStep | null> {
+  const { hold_queue: h } = await loadRoutingConfig(ctx.store);
+  if (!h.enabled) return null;
+  const c = l.session.context;
+  const since = c.hold ? new Date(c.hold.since) : ctx.now;
+  const waited = Math.round((ctx.now.getTime() - since.getTime()) / 1000);
+  const rings = c.hold?.rings ?? 0;
+  if (c.hold && (waited >= h.max_wait_sec || rings >= holdRingLimit(h.max_wait_sec))) {
+    return toVoicemail(ctx, l, `${reason}; on hold ${waited} s (${rings} rings), nobody free`);
+  }
+  const last = l.session.state === "dialing" ? l.session.target_agent_id : null;
+  const desk = (await getCrmDeskMembers(ctx.store)).filter((m) => m.status !== "offline" && !unreachable(ctx, m));
+  // round robin after the last person rung, free people first
+  const start = desk.findIndex((m) => m.id === last);
+  const order = [...desk.slice(start + 1), ...desk.slice(0, start + 1)].filter((m) => m.id !== last);
+  const next = order.find((m) => m.status === "available") ?? order[0];
+  if (!next) return c.hold ? toVoicemail(ctx, l, `${reason}; on hold ${waited} s, nobody else to ring`) : null;
+
+  const why = c.hold ? `${reason}; still on hold (${waited} s)` : `${reason}; nobody on the CRM desk is free -> hold queue (up to ${h.max_wait_sec} s)`;
+  await ctx.provider.dialAgent({ callId: l.call.id, agent: next, reason: why });
+  await save(ctx, l, { routed_agent_id: next.id, status: "queued", route_reason: why },
+    { state: "dialing", target_agent_id: next.id, context: {
+      fallback: "voicemail", pool: undefined, poolDept: null, tried: c.tried ?? [],
+      redirectedFrom: redirectedFrom ?? c.redirectedFrom ?? null, hold: { since: since.toISOString(), rings: rings + 1 },
+    } },
+    `${why}: ringing ${next.full_name} (${next.status === "available" ? "free" : next.status}, hold ring ${rings + 1})`);
+  return currentStep(ctx, l.call.id);
 }
 
 /**
@@ -434,9 +536,13 @@ export async function completeOutbound(ctx: EngineCtx, callId: string, result: D
   if (call.status !== "connecting") return call;
   const now = ctx.now.toISOString();
   try {
-    return await ctx.store.update<Call>("calls", callId, result === "answered"
+    const updated = await ctx.store.update<Call>("calls", callId, result === "answered"
       ? { status: "answered", answered_agent_id: call.initiated_by, answered_at: now }
       : { status: result, ended_at: now }, { expect: { status: "connecting" } });
+    // a "Call now" from a reminder that the client picked up closes that reminder
+    // never fails the call: a database without migration 20261126000002 just skips this
+    if (result === "answered") await completeCallbackReminders(ctx.store, updated).catch((e) => console.error("[reminders] auto-close failed:", (e as Error).message));
+    return updated;
   } catch (e) {
     if (!isStaleWrite(e)) throw e; // duplicate/late callback: keep the first outcome
     return (await ctx.store.get<Call>("calls", callId))!;

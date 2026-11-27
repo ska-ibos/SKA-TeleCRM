@@ -9,6 +9,7 @@ import { StatCard } from "@/components/dashboard/StatCard";
 import { RecentCalls } from "@/components/dashboard/RecentCalls";
 import { AgentStatus } from "@/components/dashboard/AgentStatus";
 import { CallsByHour } from "@/components/dashboard/CallsByHour";
+import { IncomingQueuePanel } from "@/components/dashboard/IncomingQueuePanel";
 import { useUser } from "@/components/layout/UserContext";
 import { fmtDateTime, fmtDuration } from "@/lib/utils/date";
 import type { EnrichedCall } from "@/lib/services/call.service";
@@ -52,9 +53,9 @@ export default function DashboardPage() {
             </p>
           </div>
           <div className="slide-in-right flex flex-wrap gap-2 [animation-delay:0.15s]">
-            <Link href="/incoming-queue" className="inline-flex items-center gap-2 rounded-xl bg-brass-300 px-4 py-2.5 text-sm font-semibold text-brand-950 transition duration-200 hover:bg-brass-200 active:scale-[0.97]"><PhoneIncoming className="h-4 w-4" />Incoming queue</Link>
+            <a href="#queue" className="inline-flex items-center gap-2 rounded-xl bg-brass-300 px-4 py-2.5 text-sm font-semibold text-brand-950 transition duration-200 hover:bg-brass-200 active:scale-[0.97]"><PhoneIncoming className="h-4 w-4" />Live calls & callbacks</a>
             {can("clients:write") && <Link href="/clients/new" className="inline-flex items-center gap-2 rounded-xl bg-white/10 px-4 py-2.5 text-sm font-semibold ring-1 ring-inset ring-white/20 transition duration-200 hover:bg-white/15 active:scale-[0.97]"><UserPlus className="h-4 w-4" />New client</Link>}
-            {can("simulator:use") && <Link href="/simulator" className="inline-flex items-center gap-2 rounded-xl bg-white/10 px-4 py-2.5 text-sm font-semibold ring-1 ring-inset ring-white/20 transition duration-200 hover:bg-white/15 active:scale-[0.97]"><FlaskConical className="h-4 w-4" />Simulator</Link>}
+            {can("simulator:use") && <Link href="/settings?tab=simulator" className="inline-flex items-center gap-2 rounded-xl bg-white/10 px-4 py-2.5 text-sm font-semibold ring-1 ring-inset ring-white/20 transition duration-200 hover:bg-white/15 active:scale-[0.97]"><FlaskConical className="h-4 w-4" />Simulator</Link>}
           </div>
         </div>
       </section>
@@ -65,6 +66,8 @@ export default function DashboardPage() {
         <StatCard label="Missed / voicemail" value={c.filter((x) => ["missed", "voicemail", "no_answer"].includes(x.status)).length} hint="Today"icon={PhoneMissed} accent="rose" />
         <StatCard label="Avg talk time" value={fmtDuration(durations.length ? Math.round(durations.reduce((a, b) => a + b, 0) / durations.length) : 0)} hint={`${answered.length} answered`} icon={Timer} accent="green" />
       </div>
+
+      <div className="mt-6"><IncomingQueuePanel /></div>
 
       <div className="mt-6 grid gap-6 lg:grid-cols-3">
         <div className="space-y-6 lg:col-span-2">

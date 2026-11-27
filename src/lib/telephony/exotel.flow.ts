@@ -2,6 +2,7 @@ import type { Call, CallSession, Client, DialResult, RouteStep, TeamMember } fro
 import { AppError, isConflict } from "../data/types";
 import { normalizePhone } from "../utils/phone";
 import { loadRoutingConfig } from "../routing/department.service";
+import { callLanguage, promptsFor, type HoldQueue } from "../constants";
 import * as Engine from "../routing/routing.engine";
 import type { EngineCtx } from "../routing/routing.engine";
 
@@ -137,19 +138,23 @@ export async function gather(ctx: EngineCtx, p: ExotelParams): Promise<GatherRes
     const text = step.prompt ?? "Press 1 to connect to the person who assisted you, or press 2 for the CRM desk.";
     return { gather_prompt: { text }, max_input_digits: 1, finish_on_key: "", input_timeout: 6, repeat_menu: GATHER.repeatMenu, repeat_gather_prompt: { text } };
   }
-  const menu = cfg.prompts.greeting;
+  const chosen = session?.context.language; // set once the caller pressed 0
+  const P = promptsFor(cfg.prompts, callLanguage(cfg.prompts, chosen));
+  const menu = Engine.menuPrompt(cfg.prompts, chosen); // before a choice: language option + main-language menu
   let text: string;
   if (session && session.attempts > 0) {
-    text = `${cfg.prompts.reprompt} ${menu}`; // after an invalid key: no welcome / recording notice again
+    text = `${P.reprompt} ${menu}`; // after an invalid key: no welcome / recording notice again
+  } else if (chosen) {
+    text = menu; // the caller just pressed 0: welcome and recording notice were already heard
   } else {
     const client = call.client_id ? await ctx.store.get<Client>("clients", call.client_id) : null;
-    const welcome = client && cfg.prompts.known_caller ? cfg.prompts.known_caller.replaceAll("{name}", client.name) : "";
-    text = [welcome, cfg.prompts.recording_notice, menu].map((s) => s?.trim()).filter(Boolean).join(" ");
+    const welcome = client && P.known_caller ? P.known_caller.replaceAll("{name}", client.name) : "";
+    text = [welcome, P.recording_notice, menu].map((s) => s?.trim()).filter(Boolean).join(" ");
   }
   return {
     gather_prompt: { text },
     max_input_digits: GATHER.maxDigits, finish_on_key: "#", input_timeout: GATHER.inputTimeoutSec,
-    repeat_menu: GATHER.repeatMenu, repeat_gather_prompt: { text: `${cfg.prompts.reprompt} ${menu}` },
+    repeat_menu: GATHER.repeatMenu, repeat_gather_prompt: { text: `${P.reprompt} ${menu}` },
   };
 }
 
@@ -162,6 +167,17 @@ export async function input(ctx: EngineCtx, p: ExotelParams): Promise<{ select: 
   if (session?.state === "greeting") step = await transition(ctx, call.id, () => Engine.handleInput(ctx, call.id, digits));
   else if (session?.state === "sticky_offer") step = await transition(ctx, call.id, () => Engine.handleStickyChoice(ctx, call.id, digits.slice(0, 1)));
   else step = await Engine.currentStep(ctx, call.id); // duplicate passthru: replay
+  return { select: selectFor(step), step };
+}
+
+/**
+ * Passthru on the Gather's "no input" exit: the caller pressed nothing, so ring the CRM desk.
+ * (Exotel's editor rejects a second loop back to the Switchcase, so this exit continues
+ * straight into its own Greeting -> Connect branch instead of re-prompting.)
+ */
+export async function noinput(ctx: EngineCtx, p: ExotelParams): Promise<{ select: Select; step: RouteStep }> {
+  const call = await ensureCall(ctx, p);
+  const step = await transition(ctx, call.id, () => Engine.handleNoInput(ctx, call.id));
   return { select: selectFor(step), step };
 }
 
@@ -183,6 +199,15 @@ export interface ConnectResponse {
   max_ringing_duration: number;
   max_conversation_duration: number;
   parallel_ringing?: { activate: boolean; max_parallel_attempts: number };
+  /** What the caller hears while the phone rings / while on hold (Exotel dynamic Connect, v1.0). */
+  music_on_hold: { type: "default_tone" | "operator_tone" } | { type: "custom_tone"; value: string };
+}
+
+/** Settings -> Hold music, as Exotel's Connect `music_on_hold`. A custom tone without a valid https link falls back to Exotel's music. */
+export function musicOnHold(h: Pick<HoldQueue, "music" | "music_url">): ConnectResponse["music_on_hold"] {
+  if (h.music === "ringtone") return { type: "operator_tone" };
+  if (h.music === "custom" && /^https:\/\/\S+\.(wav|mp3)(\?\S*)?$/i.test(h.music_url?.trim() ?? "")) return { type: "custom_tone", value: h.music_url.trim() };
+  return { type: "default_tone" };
 }
 
 /** The members rung in this attempt (target first; more than one only with parallel ringing). */
@@ -218,11 +243,13 @@ export async function connect(ctx: EngineCtx, p: ExotelParams): Promise<ConnectR
     const last = normalizePhone(p.DialWhomNumber);
     if (last) numbers = [last]; // same as the previous fetch -> Exotel stops trying
   }
+  const cfg = await loadRoutingConfig(ctx.store);
   return {
     fetch_after_attempt: true,
     destination: { numbers },
     record: true, recording_channels: "dual",
     max_ringing_duration: 30, max_conversation_duration: 3600,
+    music_on_hold: musicOnHold(cfg.hold_queue),
     ...(numbers.length > 1 && { parallel_ringing: { activate: true, max_parallel_attempts: numbers.length } }),
   };
 }

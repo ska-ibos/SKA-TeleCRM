@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { normalizePhone } from "../utils/phone";
 import { isoRangeIssues } from "../utils/date-range";
-import { DEFAULT_CONNECTING_PROMPT, DEFAULT_KNOWN_CALLER_PROMPT, DEFAULT_RECORDING_NOTICE, DEFAULT_ROUTING_CONFIG, DEFAULT_STICKY_PROMPT } from "../constants";
+import { DEFAULT_CONNECTING_PROMPT, DEFAULT_ENGLISH_PROMPTS, DEFAULT_HOLD_PROMPT, DEFAULT_LANGUAGE_OPTION, DEFAULT_KNOWN_CALLER_PROMPT, DEFAULT_RECORDING_NOTICE, DEFAULT_REDIRECTING_PROMPT, DEFAULT_ROUTING_CONFIG, DEFAULT_STICKY_PROMPT, type PromptKey } from "../constants";
 
 const trimmed = (min: number, max: number, label: string) =>
   z.string({ error: `${label} is required` }).trim()
@@ -101,7 +101,9 @@ export const departmentSchema = z.object({
 });
 export const departmentMembersSchema = z.object({ department_id: uuid, member_ids: z.array(uuid).max(50) });
 
-export const noteSchema = z.object({ client_id: uuid, call_id: uuid.optional().nullable(), body: trimmed(1, 5000, "Note") });
+/** A note belongs to a client, a call, or both (call-only = caller not linked to a client yet). */
+export const noteSchema = z.object({ client_id: uuid.optional().nullable(), call_id: uuid.optional().nullable(), body: trimmed(1, 5000, "Note") })
+  .refine((n) => n.client_id || n.call_id, { message: "A note needs a client or a call", path: ["client_id"] });
 export const tagSchema = z.object({
   name: trimmed(1, 40, "Tag name").regex(/^[\p{L}0-9 _\-]+$/u, "Tag may only contain letters, numbers, spaces, - and _"),
   color: z.string().regex(/^#[0-9a-fA-F]{6}$/, "Colour must be a hex value like #6366f1").default("#6366f1"),
@@ -125,12 +127,63 @@ export const reminderUpdateSchema = z.object({
   assigned_to: uuid.optional().nullable(),
 });
 
+/**
+ * The rules for one language's caller messages. `label` is appended to field names in
+ * errors (" (English)"); `d` gives defaults for settings saved before a field existed.
+ */
+function promptRules(label: string, d: Partial<Record<PromptKey, string>>) {
+  const opt = (schema: z.ZodType<string, string>, k: PromptKey): z.ZodType<string, string | undefined> => (d[k] !== undefined ? schema.default(d[k]!) : schema);
+  const only = (allowed: string[]) => (v: string) => !(v.match(/{[^}]*}/g) ?? []).some((x) => !allowed.includes(x));
+  const allowedMsg = (allowed: string[]) => `Only ${allowed.join(" and ")} can be used`;
+  return {
+    greeting: opt(trimmed(10, 1000, `Greeting${label}`), "greeting"),
+    reprompt: opt(trimmed(5, 500, `Re-prompt${label}`), "reprompt"),
+    after_hours: opt(trimmed(10, 1000, `After-hours message${label}`), "after_hours"),
+    connecting: opt(trimmed(10, 300, `Connecting announcement${label}`)
+      .refine((v) => v.includes("{extension}"), "Include {extension} so the caller hears the number")
+      .refine(only(["{name}", "{extension}"]), allowedMsg(["{name}", "{extension}"])), "connecting"),
+    known_caller: opt(z.string().trim().max(200, "Must be at most 200 characters")
+      .refine(only(["{name}"]), "Only {name} can be used"), "known_caller"),
+    recording_notice: opt(z.string().trim().max(300, "Must be at most 300 characters"), "recording_notice"),
+    sticky_offer: opt(trimmed(10, 300, `Sticky-agent prompt${label}`)
+      .refine((v) => v.includes("{name}"), "Include {name} so the caller hears who assisted them")
+      .refine(only(["{name}", "{department}"]), allowedMsg(["{name}", "{department}"])), "sticky_offer"),
+    redirecting: opt(z.string().trim().max(300, "Must be at most 300 characters")
+      .refine(only(["{name}"]), "Only {name} can be used"), "redirecting"),
+    hold: opt(z.string().trim().max(300, "Must be at most 300 characters")
+      .refine((v) => !/[{}]/.test(v), "No {placeholders} here"), "hold"),
+    voicemail: opt(trimmed(10, 500, `Voicemail message${label}`), "voicemail"),
+  };
+}
+/** { greeting: s } -> { greeting_en: s } */
+const suffixed = <T extends Record<string, z.ZodType>>(o: T) =>
+  Object.fromEntries(Object.entries(o).map(([k, v]) => [`${k}_en`, v])) as { [K in keyof T & string as `${K}_en`]: T[K] };
+
 const officeHoursSchema = z.object({
   timezone: z.string().min(1).refine((tz) => { try { new Intl.DateTimeFormat("en", { timeZone: tz }); return true; } catch { return false; } }, "Unknown timezone"),
   days: z.array(z.number().int().min(0).max(6)).min(1, "Pick at least one working day"),
   start: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:MM"),
   end: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:MM"),
 }).refine((o) => o.start < o.end, { message: "Closing time must be after opening time", path: ["end"] });
+/**
+ * Hold queue + hold music (2026-11-27). A custom tone must be an https link to a WAV or MP3
+ * (Exotel fetches it during the call; it recommends 8 kHz, 16-bit, mono WAV).
+ */
+export const holdQueueSchema = z.object({
+  enabled: z.boolean(),
+  max_wait_sec: z.number({ error: "Enter the number of seconds" }).int("Whole seconds only")
+    .min(30, "At least 30 seconds").max(600, "At most 600 seconds (10 minutes)"),
+  music: z.enum(["default", "ringtone", "custom"], { error: "Pick the hold music" }),
+  music_url: z.string().trim().max(500, "Must be at most 500 characters").default(""),
+}).superRefine((h, ctx) => {
+  if (h.music !== "custom") return;
+  if (!h.music_url) { ctx.addIssue({ code: "custom", path: ["music_url"], message: "Paste the link to your music file" }); return; }
+  let u: URL;
+  try { u = new URL(h.music_url); } catch { ctx.addIssue({ code: "custom", path: ["music_url"], message: "Enter a full link starting with https://" }); return; }
+  if (u.protocol !== "https:") ctx.addIssue({ code: "custom", path: ["music_url"], message: "The link must start with https://" });
+  else if (!/\.(wav|mp3)$/i.test(u.pathname)) ctx.addIssue({ code: "custom", path: ["music_url"], message: "The link must point to a .wav or .mp3 file" });
+});
+
 export const routingConfigSchema = z.object({
   sticky_days: z.number().int().min(1).max(30),
   max_reprompts: z.number().int().min(0).max(3),
@@ -138,21 +191,22 @@ export const routingConfigSchema = z.object({
   dept_miss_behavior: z.enum(["crm", "ring_department_group"]).default("crm"),
   missed_call_window_days: z.number().int().min(0, "0 means no limit").max(365, "At most 365 days").default(0),
   parallel_ring_max: z.number().int().min(1).max(10, "Exotel rings at most 10 numbers at once").default(1),
+  hold_queue: holdQueueSchema.default(DEFAULT_ROUTING_CONFIG.hold_queue),
   prompts: z.object({
-    greeting: trimmed(10, 1000, "Greeting"), reprompt: trimmed(5, 500, "Re-prompt"), after_hours: trimmed(10, 1000, "After-hours message"),
-    connecting: trimmed(10, 300, "Connecting announcement")
-      .refine((v) => v.includes("{extension}"), "Include {extension} so the caller hears the number")
-      .refine((v) => !/\{(?!name\}|extension\})[^}]*\}/.test(v), "Only {name} and {extension} can be used")
-      .default(DEFAULT_CONNECTING_PROMPT),
-    known_caller: z.string().trim().max(200, "Must be at most 200 characters")
-      .refine((v) => !/\{(?!name\})[^}]*\}/.test(v), "Only {name} can be used")
-      .default(DEFAULT_KNOWN_CALLER_PROMPT),
-    recording_notice: z.string().trim().max(300, "Must be at most 300 characters").default(DEFAULT_RECORDING_NOTICE),
-    sticky_offer: trimmed(10, 300, "Sticky-agent prompt")
-      .refine((v) => v.includes("{name}"), "Include {name} so the caller hears who assisted them")
-      .refine((v) => !/\{(?!name\}|department\})[^}]*\}/.test(v), "Only {name} and {department} can be used")
-      .default(DEFAULT_STICKY_PROMPT),
-    voicemail: trimmed(10, 500, "Voicemail message").default(DEFAULT_ROUTING_CONFIG.prompts.voicemail),
+    ...promptRules("", {
+      connecting: DEFAULT_CONNECTING_PROMPT, redirecting: DEFAULT_REDIRECTING_PROMPT, hold: DEFAULT_HOLD_PROMPT, known_caller: DEFAULT_KNOWN_CALLER_PROMPT, recording_notice: DEFAULT_RECORDING_NOTICE,
+      sticky_offer: DEFAULT_STICKY_PROMPT, voicemail: DEFAULT_ROUTING_CONFIG.prompts.voicemail,
+    }), // greeting, re-prompt and after-hours have no default: the database requires them
+    ...suffixed(promptRules(" (English)", DEFAULT_ENGLISH_PROMPTS)),
+    main_language: z.enum(["en", "hi"], { error: "Pick English or Hindi" }).default("en"),
+    // spoken before the menu; key 0 switches to the other language. Empty = no choice offered.
+    language_option: z.string().trim().max(200, "Must be at most 200 characters")
+      .refine((v) => !/[{}]/.test(v), "No {placeholders} here")
+      .default(DEFAULT_LANGUAGE_OPTION),
+  }).superRefine((p, ctx) => {
+    if (p.language_option && !p.language_option.includes("0")) {
+      ctx.addIssue({ code: "custom", path: ["language_option"], message: "Tell callers to press 0 (the language key)" });
+    }
   }),
 });
 
@@ -178,6 +232,11 @@ export const simulatorSchema = z.discriminatedUnion("action", [
 export const outboundSchema = z.object({
   agent_id: uuid, to: phoneSchema, result: z.enum(["answered", "busy", "no_answer", "failed"]).optional(),
   at, idempotencyKey: z.string().min(8).max(100),
+});
+/** "Call now" on a reminder: the server picks the number; `result` only in simulation mode. */
+export const reminderCallSchema = z.object({
+  result: z.enum(["answered", "busy", "no_answer", "failed"]).optional(),
+  idempotencyKey: z.string().min(8).max(100),
 });
 export const transferSchema = z.object({
   call_id: uuid, to_member_id: uuid, department_id: uuid.optional().nullable(),

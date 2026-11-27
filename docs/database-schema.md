@@ -23,9 +23,9 @@ Verification: `supabase/tests/rls.test.sql` (dry run that always rolls back).
 | `tc_call_sessions` | IVR state machine | unique call; **`version` optimistic lock** bumped by trigger; context ≤ 64 KB |
 | `tc_call_transfers` | Transfers (seed sticky) | **one in-flight (`initiated`) transfer per call** |
 | `tc_recordings` | Recording / voicemail locations | needs a storage path or an https URL |
-| `tc_notes`, `tc_tags`, `tc_client_tags` | CRM notes and tags | length checks; unique tag name; unique (client, tag) |
-| `tc_reminders` | Follow-ups and callbacks | **one automatic callback per call** (partial unique) |
-| `tc_routing_config` | sticky_days, max_reprompts, office_hours, prompts | PK (tenant, key); a check constraint validates value shape and ranges |
+| `tc_notes`, `tc_tags`, `tc_client_tags` | CRM notes and tags | length checks; unique tag name; unique (client, tag). A note has a client, a call, or both (`tc_notes_client_or_call`; client may be empty for an unknown caller, migration 20261126000001) |
+| `tc_reminders` | Follow-ups and callbacks | **one automatic callback per call** (partial unique). `callback_call_id` (migration `20261126000002_telecrm_reminder_callback`): the outbound call placed with *Call now*; when the client answers it, the reminder is marked done |
+| `tc_routing_config` | sticky_days, max_reprompts, office_hours, prompts, dept_miss_behavior, missed_call_window_days, parallel_ring_max, **hold_queue** (migration `20261127000001_telecrm_hold_queue`, applied 2026-11-27 as `telecrm_07_hold_queue`: `{enabled, max_wait_sec 30-600, music, music_url}`) | PK (tenant, key); a check constraint validates value shape and ranges |
 | `tc_audit_logs` | Who did what | **immutable** (update trigger; no DELETE grant even for the service role) |
 | `tc_webhook_events` (`webhook_events`) | Idempotency keys | unique (tenant, provider, key); request hash; lock expiry |
 | `tc_provider_events` | Raw log of every authenticated provider callback | payload ≤ 256 KB; outcome processed/replayed/rejected/failed |

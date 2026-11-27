@@ -1,23 +1,19 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { BarChart3, Bell, Building2, FlaskConical, Hash, LayoutDashboard, PhoneCall, PhoneIncoming, Settings, StickyNote, Users, UserSquare2, X } from "lucide-react";
+import { BarChart3, Bell, LayoutDashboard, PhoneCall, Settings, Users, UserSquare2, X } from "lucide-react";
 import { cx } from "../common/ui";
 import { Logo } from "../common/Logo";
 import { useUser } from "./UserContext";
+import { useLiveReminders } from "../reminders/LiveReminders";
 import type { Permission } from "@/lib/constants";
 
 export const NAV: { href: string; label: string; icon: typeof Users; perm?: Permission; group: string }[] = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard, group: "Overview" },
-  { href: "/incoming-queue", label: "Incoming Queue", icon: PhoneIncoming, group: "Overview" },
   { href: "/clients", label: "Clients", icon: UserSquare2, group: "CRM" },
   { href: "/calls", label: "Call History", icon: PhoneCall, group: "CRM" },
-  { href: "/notes", label: "Notes", icon: StickyNote, group: "CRM" },
-  { href: "/reminders", label: "Reminders", icon: Bell, group: "CRM" },
-  { href: "/simulator", label: "Call Simulator", icon: FlaskConical, group: "Telephony", perm: "simulator:use" },
+  { href: "/reminders", label: "Reminders & Notes", icon: Bell, group: "CRM" },
   { href: "/team", label: "Team", icon: Users, group: "Admin" },
-  { href: "/departments", label: "Departments", icon: Building2, group: "Admin" },
-  { href: "/extensions", label: "Extensions", icon: Hash, group: "Admin" },
   { href: "/reports", label: "Reports", icon: BarChart3, group: "Admin", perm: "reports:read" },
   { href: "/settings", label: "Settings", icon: Settings, group: "Admin" },
 ];
@@ -25,6 +21,7 @@ export const NAV: { href: string; label: string; icon: typeof Users; perm?: Perm
 export function Sidebar({ open, onNavigate }: { open: boolean; onNavigate: () => void }) {
   const path = usePathname();
   const { can } = useUser();
+  const { overdue } = useLiveReminders();
   const groups = [...new Set(NAV.filter((n) => !n.perm || can(n.perm)).map((n) => n.group))];
   return (
     <aside className={cx("fixed inset-y-0 left-0 z-40 flex w-64 transform flex-col bg-brand-950 text-white transition-transform duration-300 ease-soft lg:translate-x-0", open ? "translate-x-0 shadow-pop" : "-translate-x-full")}>
@@ -49,6 +46,9 @@ export function Sidebar({ open, onNavigate }: { open: boolean; onNavigate: () =>
                     active ? "bg-white/10 text-white" : "text-brand-100/80 hover:bg-white/5 hover:text-white")}>
                   <span className={cx("absolute left-0 top-1/2 w-[3px] -translate-y-1/2 rounded-r-full bg-brass-400 transition-all duration-300 ease-soft", active ? "h-5" : "h-0")} />
                   <n.icon className={cx("h-[18px] w-[18px] shrink-0 transition duration-200 group-hover:scale-110", active && "text-brass-300")} />{n.label}
+                  {n.href === "/reminders" && overdue > 0 && (
+                    <span className="ml-auto rounded-full bg-rose-500 px-2 py-0.5 text-[11px] font-bold tabular-nums text-white" aria-label={`${overdue} overdue`}>{overdue > 99 ? "99+" : overdue}</span>
+                  )}
                 </Link>
               );
             })}

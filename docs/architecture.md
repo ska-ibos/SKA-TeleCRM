@@ -88,7 +88,7 @@ flowchart TD
 - **Rate limiting**: per IP + route (`src/lib/utils/rate-limit.ts`).
 - **Idempotency**: `webhook_events(provider, event_key)` unique claim before execution; replays return the stored result.
 - **Audit**: `audit_logs` written for all mutations; admin-only read.
-- **Recordings**: Exotel recording links are stored in `tc_recordings` (server-only table). Copying them to private Supabase Storage is a follow-up.
+- **Recordings**: Exotel recording links are stored in `tc_recordings` (server-only table). The files are copied to a Google Drive folder on a Shared Drive (service account; `docs/recordings-google-drive.md`) and played back through the server, never by a Drive link. Copies made earlier to private Supabase Storage stay there.
 - **Exotel webhooks**: Exotel cannot sign requests, so every Exotel URL carries `?token=<TELEPHONY_WEBHOOK_SECRET>` (checked in constant time; never written to the event log).
 - **Simulator on the live database**: simulated and real calls never influence each other's sticky / missed-call routing, and reports leave simulated calls out when telephony is live.
 - **CSV**: formula-injection guard.

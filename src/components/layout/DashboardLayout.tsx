@@ -6,12 +6,14 @@ import { UserProvider } from "./UserContext";
 import { Sidebar } from "./Sidebar";
 import { Header } from "./Header";
 import { IncomingCallScreen } from "../calls/IncomingCallScreen";
+import { LiveRemindersProvider } from "../reminders/LiveReminders";
 
 export function DashboardLayout({ user, children }: { user: SessionUser; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   return (
     <UserProvider value={user}>
       <ToastProvider>
+        <LiveRemindersProvider>
         <Sidebar open={open} onNavigate={() => setOpen(false)} />
         {open && <div className="fade-in fixed inset-0 z-30 bg-brand-950/50 backdrop-blur-[2px] lg:hidden" onClick={() => setOpen(false)} />}
         <div className="lg:pl-64">
@@ -19,6 +21,7 @@ export function DashboardLayout({ user, children }: { user: SessionUser; childre
           <main className="mx-auto max-w-[88rem] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">{children}</main>
         </div>
         <IncomingCallScreen />
+        </LiveRemindersProvider>
       </ToastProvider>
     </UserProvider>
   );

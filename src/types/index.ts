@@ -42,7 +42,9 @@ export type SessionState = "greeting" | "sticky_offer" | "dialing" | "connected"
 export interface CallSession {
   id: string; call_id: string; state: SessionState; attempts: number;
   offered_agent_id: string | null; target_agent_id: string | null;
-  context: { fallback?: "crm" | "voicemail"; pool?: "crm" | "department"; poolDept?: string | null; tried?: string[]; trail?: string[]; transferId?: string; departmentId?: string | null; candidateClientIds?: string[] };
+  context: { fallback?: "crm" | "voicemail"; pool?: "crm" | "department"; poolDept?: string | null; tried?: string[]; trail?: string[]; transferId?: string; departmentId?: string | null; candidateClientIds?: string[]; language?: "hi" | "en"; redirectedFrom?: string | null;
+    /** Hold queue (2026-11-27): when the caller was put on hold and how many rings since. */
+    hold?: { since: string; rings: number } | null };
   /** Optimistic lock, bumped on every update. */
   version: number;
   created_at: string; updated_at: string;
@@ -51,7 +53,7 @@ export interface CallTransfer {
   id: string; call_id: string; from_member_id: string | null; to_member_id: string;
   department_id: string | null; status: "initiated" | "answered" | "busy" | "no_answer" | "failed"; created_at: string;
 }
-export interface Note { id: string; client_id: string; call_id: string | null; author_id: string | null; body: string; created_at: string }
+export interface Note { id: string; client_id: string | null; call_id: string | null; author_id: string | null; body: string; created_at: string }
 export interface Tag { id: string; name: string; color: string; created_at: string }
 export interface ClientTag { id: string; client_id: string; tag_id: string; created_at: string }
 export interface Reminder {
@@ -60,6 +62,8 @@ export interface Reminder {
   source: "manual" | "after_hours" | "voicemail" | "missed"; created_at: string;
   /** WhatsApp delivery (migration 20261119000001). Missing = "both". */
   notify_via?: "in_app" | "whatsapp" | "both"; notified_at?: string | null; notify_error?: string | null;
+  /** Outbound call placed with "Call now" (migration 20261126000002). Answered = reminder done. */
+  callback_call_id?: string | null;
 }
 export interface AuditLog { id: string; actor_id: string | null; action: string; entity: string; entity_id: string | null; details: Record<string, unknown>; created_at: string }
 export interface RoutingConfigRow { key: string; value: unknown; id?: string }

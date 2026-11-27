@@ -2,12 +2,13 @@
 import { useState } from "react";
 import { Hash, Save } from "lucide-react";
 import { apiFetch, useApi } from "@/hooks/useApi";
-import { Avatar, Button, Card, ErrorBox, Loading, PageHeader, Pagination, enter, useToast } from "@/components/common/ui";
+import { Avatar, Button, Card, ErrorBox, Loading, Pagination, enter, useToast } from "@/components/common/ui";
 import { usePagination } from "@/hooks/usePagination";
 import { useUser } from "@/components/layout/UserContext";
 import type { TeamMember } from "@/types";
 
-export default function ExtensionsPage() {
+/** Extension per agent (tab on Team). */
+export function ExtensionsPanel() {
   const { can } = useUser();
   const toast = useToast();
   const q = useApi<TeamMember[]>("/api/team");
@@ -32,7 +33,6 @@ export default function ExtensionsPage() {
 
   return (
     <>
-      <PageHeader title="Extensions" subtitle="Give each agent a direct number that callers can dial at the greeting." />
       {!admin && <p className="mb-4 rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-600">Only TeleCRM admins can change extensions.</p>}
       <div className="grid items-start gap-6 lg:grid-cols-3">
         <Card className="lg:col-span-2">

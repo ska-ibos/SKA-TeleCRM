@@ -11,6 +11,7 @@ import * as Flow from "@/lib/telephony/exotel.flow";
  *   /api/exotel/flow/start      Passthru  -> text/plain {"select": "..."}  (Switchcase)
  *   /api/exotel/flow/gather     Gather    -> application/json gather settings
  *   /api/exotel/flow/input      Passthru  -> text/plain {"select": "..."}
+ *   /api/exotel/flow/noinput    Passthru  -> text/plain {"select": "..."}  (Gather "no input" exit -> CRM desk)
  *   /api/exotel/flow/prompt     Greeting  -> text/plain text to speak
  *   /api/exotel/flow/connect    Connect   -> application/json destination numbers
  *   /api/exotel/flow/end        Passthru  -> text/plain {"select":"ended"}
@@ -18,7 +19,7 @@ import * as Flow from "@/lib/telephony/exotel.flow";
  * Every URL carries ?token=<TELEPHONY_WEBHOOK_SECRET>. Exotel waits at most 5 s for
  * Gather/Connect, so these handlers do no work beyond the routing decision.
  */
-const STEPS = ["start", "gather", "input", "prompt", "connect", "end", "voicemail"] as const;
+const STEPS = ["start", "gather", "input", "noinput", "prompt", "connect", "end", "voicemail"] as const;
 type Step = (typeof STEPS)[number];
 type Ctx = { params: Promise<{ step: string }> };
 
@@ -62,7 +63,7 @@ const handle = api<Ctx>(async (req, routeCtx) => {
     { provider: provider.name, endpoint: `flow/${step}`, payload: p, eventId: null, providerCallId: p.CallSid ?? null },
     async () => {
       switch (step) {
-        case "start": case "input": case "end": case "voicemail": {
+        case "start": case "input": case "noinput": case "end": case "voicemail": {
           const r = await Flow[step](ctx, p);
           return { result: text(JSON.stringify({ select: r.select })) };
         }

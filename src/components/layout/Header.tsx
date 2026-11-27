@@ -8,7 +8,8 @@ import { NAV } from "./Sidebar";
 import { useUser } from "./UserContext";
 import { apiFetch, useApi } from "@/hooks/useApi";
 import { ROLE_LABELS } from "@/lib/constants";
-import type { AgentStatus, Reminder, TeamMember } from "@/types";
+import { DesktopAlertsToggle, useLiveReminders } from "../reminders/LiveReminders";
+import type { AgentStatus, TeamMember } from "@/types";
 
 const STATUSES: { value: AgentStatus; label: string }[] = [
   { value: "available", label: "Available" }, { value: "busy", label: "Busy" }, { value: "offline", label: "Offline" },
@@ -24,11 +25,8 @@ export function Header({ onMenu }: { onMenu: () => void }) {
   const team = useApi<TeamMember[]>(user.memberId ? "/api/team" : null);
   const myStatus = team.data?.find((m) => m.id === user.memberId)?.status;
   useEffect(() => { if (myStatus) setStatus((s) => s || myStatus); }, [myStatus]);
-  // in-app reminder notification (spec §8.5): my pending reminders that are due
-  const reminders = useApi<Reminder[]>(user.memberId ? "/api/reminders?status=pending&mine=1" : null, 60_000);
-  const [now, setNow] = useState<number | null>(null);
-  useEffect(() => { setNow(Date.now()); const t = setInterval(() => setNow(Date.now()), 60_000); return () => clearInterval(t); }, []);
-  const due = now ? (reminders.data ?? []).filter((r) => new Date(r.due_at).getTime() <= now).length : 0;
+  // in-app reminder notification (spec §8.5): my pending reminders that are due (kept fresh by LiveRemindersProvider)
+  const { overdue: due } = useLiveReminders();
   const page = NAV.find((n) => path === n.href || path.startsWith(`${n.href}/`));
 
   async function changeStatus(s: AgentStatus) {
@@ -69,6 +67,7 @@ export function Header({ onMenu }: { onMenu: () => void }) {
             ))}
           </div>
         )}
+        {user.memberId && <DesktopAlertsToggle compact />}
         {user.memberId && (
           <Link href="/reminders" aria-label={due ? `${due} reminders due` : "Reminders"} title={due ? `${due} reminder${due === 1 ? "" : "s"} due` : "No reminders due"}
             className="relative rounded-lg p-2 text-slate-600 transition hover:bg-slate-200/60">

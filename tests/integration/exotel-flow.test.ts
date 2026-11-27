@@ -7,7 +7,7 @@ import { assertWebhook, webhookUrl } from "@/lib/telephony/webhook";
 import type { TelephonyProvider } from "@/lib/telephony/provider.interface";
 import type { EngineCtx } from "@/lib/routing/routing.engine";
 import type { Call, Reminder, TeamMember } from "@/types";
-import { at, MON_11AM } from "../helpers";
+import { at, MON_11AM, setPrompts } from "../helpers";
 
 /** Stand-in for Exotel: real-call semantics (isSimulation=false), no network. */
 function liveProvider() {
@@ -24,8 +24,9 @@ function liveProvider() {
 
 const PHONES: Record<string, string> = { Jinofer: "+919811100001", Hiren: "+919811100002", Shruti: "+919811100003" };
 
-async function setupLive() {
+async function setupLive(opts: { defaultLanguage?: boolean } = {}) {
   const store = new MemoryStore();
+  if (!opts.defaultLanguage) await setPrompts(store); // Hindi main, as the routing assertions below expect
   const live = liveProvider();
   const team = await store.list<TeamMember>("team_members");
   const member = (n: string) => team.find((m) => m.full_name === n)!;
@@ -48,7 +49,7 @@ describe("Exotel call flow", () => {
     const s = t.sid();
     expect((await Flow.start(t.ctx(MON_11AM), t.q(s))).select).toBe("menu");
     const g = await Flow.gather(t.ctx(MON_11AM), t.q(s));
-    expect(g.gather_prompt.text).toMatch(/^Namaste Tapovan Impex ji! Yeh call record ki ja rahi hai\. Single Key Advisory mein aapka swagat hai/);
+    expect(g.gather_prompt.text).toMatch(/^Namaste Tapovan Impex ji! Yeh call record ki ja rahi hai\. For English, press 0\. Single Key Advisory mein aapka swagat hai/);
     expect(g).toMatchObject({ finish_on_key: "#", max_input_digits: 7 });
 
     expect((await Flow.input(t.ctx(MON_11AM), t.q(s, { digits: '"1"' }))).select).toBe("dial");
@@ -136,14 +137,183 @@ describe("Exotel call flow", () => {
     expect((await t.callOf(s)).status).toBe("completed");
   });
 
+  it("no key pressed (Gather 'no input' exit) rings the CRM desk; a late duplicate replays", async () => {
+    const t = await setupLive();
+    const s = t.sid();
+    await Flow.start(t.ctx(MON_11AM), t.q(s));
+    const r = await Flow.noinput(t.ctx(MON_11AM), t.q(s));
+    expect(r.select).toBe("dial");
+    expect(r.step.reason).toContain("No input after the menu");
+    expect((await Flow.connect(t.ctx(MON_11AM), t.q(s))).destination.numbers).toEqual([PHONES.Jinofer]);
+    // duplicate callback while already ringing: no second transition
+    expect((await Flow.noinput(t.ctx(MON_11AM), t.q(s))).select).toBe("dial");
+    expect((await t.callOf(s)).routed_agent_id).toBe(t.member("Jinofer").id);
+  });
+
+  it("no choice after the sticky offer goes to the CRM desk, not the offered agent", async () => {
+    const t = await setupLive();
+    const first = t.sid();
+    await Flow.start(t.ctx(MON_11AM), t.q(first));
+    await Flow.input(t.ctx(MON_11AM), t.q(first, { digits: "6" }));
+    const call = await t.callOf(first);
+    await E.handleDialResult(t.ctx(MON_11AM), call.id, "answered");
+    await E.transferCall(t.ctx(MON_11AM), { callId: call.id, fromMemberId: t.member("Jinofer").id, toMemberId: t.member("Hiren").id, result: "answered" });
+    await Flow.end(t.ctx(at(MON_11AM, 0.2)), t.q(first));
+
+    const next = t.sid();
+    await Flow.start(t.ctx(at(MON_11AM, 24)), t.q(next));
+    expect((await Flow.input(t.ctx(at(MON_11AM, 24)), t.q(next, { digits: "6" }))).select).toBe("sticky");
+    const r = await Flow.noinput(t.ctx(at(MON_11AM, 24)), t.q(next));
+    expect(r.select).toBe("dial");
+    expect((await Flow.connect(t.ctx(at(MON_11AM, 24)), t.q(next))).destination.numbers).toEqual([PHONES.Jinofer]);
+  });
+
+  it("no input with no reachable CRM desk member goes to voicemail", async () => {
+    const t = await setupLive();
+    for (const m of await t.store.list<TeamMember>("team_members")) await t.store.update("team_members", m.id, { phone: null });
+    const s = t.sid();
+    await Flow.start(t.ctx(MON_11AM), t.q(s));
+    expect((await Flow.noinput(t.ctx(MON_11AM), t.q(s))).select).toBe("voicemail");
+  });
+
+  it("noinput without a CallSid is rejected", async () => {
+    const t = await setupLive();
+    await expect(Flow.noinput(t.ctx(MON_11AM), { CallFrom: "09909022001" })).rejects.toMatchObject({ status: 400 });
+  });
+
   it("re-prompts after an invalid key without repeating the welcome", async () => {
     const t = await setupLive();
     const s = t.sid();
     await Flow.start(t.ctx(MON_11AM), t.q(s));
-    expect((await Flow.input(t.ctx(MON_11AM), t.q(s, { digits: '"0"' }))).select).toBe("menu");
+    expect((await Flow.input(t.ctx(MON_11AM), t.q(s, { digits: '"99"' }))).select).toBe("menu"); // unknown extension
     const g = await Flow.gather(t.ctx(MON_11AM), t.q(s));
     expect(g.gather_prompt.text).toMatch(/^Maaf kijiye, humein sahi input nahi mila/);
     expect(g.gather_prompt.text).not.toContain("Namaste");
+  });
+});
+
+describe("language choice: English first (default settings)", () => {
+  it("greets in English, offers Hindi on 0, and otherwise continues in English", async () => {
+    const t = await setupLive({ defaultLanguage: true });
+    const s = t.sid();
+    await Flow.start(t.ctx(MON_11AM), t.q(s));
+    const g = await Flow.gather(t.ctx(MON_11AM), t.q(s));
+    expect(g.gather_prompt.text).toBe(
+      "Hello Tapovan Impex! This call is being recorded. Hindi mein baat karne ke liye 0 dabaiye. Welcome to Single Key Advisory. If you know the extension of the team member you want, dial the extension followed by hash. For our CRM team, press 1. For a missed call, press 2. For FA 360, press 3. For Internal Audit, press 4. For MIS, press 5. For GST, press 6. For Income Tax, press 7. For Accounting, press 8. For ROC, press 9.");
+    expect(g.repeat_gather_prompt.text).toMatch(/^Sorry, we did not get a valid input. Please try again. Hindi mein baat karne ke liye 0 dabaiye./);
+    // no 0: the call stays in English
+    await Flow.input(t.ctx(MON_11AM), t.q(s, { digits: "99" }));
+    expect((await Flow.gather(t.ctx(MON_11AM), t.q(s))).gather_prompt.text).toMatch(/^Sorry, we did not get a valid input/);
+  });
+
+  it("key 0 switches the menu and the rest of the call to Hindi", async () => {
+    const t = await setupLive({ defaultLanguage: true });
+    await t.store.update("team_members", t.member("Jinofer").id, { extension: "14" });
+    const s = t.sid();
+    await Flow.start(t.ctx(MON_11AM), t.q(s));
+    const r = await Flow.input(t.ctx(MON_11AM), t.q(s, { digits: "\"0\"" }));
+    expect(r.select).toBe("menu");
+    expect(r.step.trail).toContain("Key 0 -> Hindi");
+    const hi = await Flow.gather(t.ctx(MON_11AM), t.q(s));
+    expect(hi.gather_prompt.text).toMatch(/^Single Key Advisory mein aapka swagat hai/);
+    expect(hi.gather_prompt.text).not.toMatch(/Hello|recorded|0 dabaiye|press/);
+    expect(hi.repeat_gather_prompt.text).toMatch(/^Maaf kijiye/);
+    // pressing 0 again only replays the Hindi menu
+    await Flow.input(t.ctx(MON_11AM), t.q(s, { digits: "0" }));
+    expect((await Flow.gather(t.ctx(MON_11AM), t.q(s))).gather_prompt.text).toMatch(/^Single Key Advisory mein/);
+    await Flow.input(t.ctx(MON_11AM), t.q(s, { digits: "1" }));
+    expect(await Flow.prompt(t.ctx(MON_11AM), t.q(s))).toMatch(/^Aapko Jinofer se connect kiya ja raha hai/);
+  });
+
+  it("after hours plays the English after-hours message", async () => {
+    const t = await setupLive({ defaultLanguage: true });
+    const s = t.sid();
+    const sunday = new Date("2026-11-08T05:30:00Z");
+    await Flow.start(t.ctx(sunday), t.q(s));
+    expect(await Flow.prompt(t.ctx(sunday), t.q(s))).toMatch(/^Thank you for calling Single Key Advisory. Our office is open Monday to Saturday/);
+  });
+
+  it("the simulator follows the same rules", async () => {
+    const t = await setupLive({ defaultLanguage: true });
+    const step = await E.startInbound(t.ctx(MON_11AM), { from: "+919909022001" });
+    expect(step.prompt).toMatch(/^Hindi mein baat karne ke liye 0 dabaiye. Welcome to Single Key Advisory/);
+    expect((await E.handleInput(t.ctx(MON_11AM), step.callId, "0")).prompt).toMatch(/^Single Key Advisory mein aapka swagat hai/);
+  });
+});
+
+describe("language choice: Hindi as the main language (Settings -> Main language = Hindi)", () => {
+  /** A previous call where Hiren took the GST call, so the next GST call offers Hiren (sticky). */
+  async function withGstSticky(t: Awaited<ReturnType<typeof setupLive>>) {
+    const first = t.sid();
+    await Flow.start(t.ctx(MON_11AM), t.q(first));
+    await Flow.input(t.ctx(MON_11AM), t.q(first, { digits: "6" }));
+    const call = await t.callOf(first);
+    await E.handleDialResult(t.ctx(MON_11AM), call.id, "answered");
+    await E.transferCall(t.ctx(MON_11AM), { callId: call.id, fromMemberId: t.member("Jinofer").id, toMemberId: t.member("Hiren").id, result: "answered" });
+    await Flow.end(t.ctx(at(MON_11AM, 0.2)), t.q(first));
+  }
+
+  it("offers English before the Hindi menu, then plays the English menu once 0 is pressed", async () => {
+    const t = await setupLive();
+    const s = t.sid();
+    await Flow.start(t.ctx(MON_11AM), t.q(s));
+    const hi = await Flow.gather(t.ctx(MON_11AM), t.q(s));
+    expect(hi.gather_prompt.text).toContain("For English, press 0. Single Key Advisory mein aapka swagat hai");
+    expect(hi.repeat_gather_prompt.text).toContain("For English, press 0.");
+
+    const r = await Flow.input(t.ctx(MON_11AM), t.q(s, { digits: '"0"' }));
+    expect(r.select).toBe("menu");
+    expect(r.step.trail).toContain("Key 0 -> English");
+    const en = await Flow.gather(t.ctx(MON_11AM), t.q(s));
+    expect(en.gather_prompt.text).toMatch(/^Welcome to Single Key Advisory\. .*For our CRM team, press 1\./);
+    expect(en.gather_prompt.text).not.toMatch(/Namaste|record ki|press 0|dabaiye/);
+    expect(en.repeat_gather_prompt.text).toMatch(/^Sorry, we did not get a valid input/);
+
+    // choosing English does not use up the re-prompt: a wrong key now re-prompts in English
+    expect((await Flow.input(t.ctx(MON_11AM), t.q(s, { digits: "99" }))).select).toBe("menu");
+    expect((await Flow.gather(t.ctx(MON_11AM), t.q(s))).gather_prompt.text).toMatch(/^Sorry, we did not get a valid input\. Please try again\. Welcome to Single Key Advisory/);
+    expect((await Flow.input(t.ctx(MON_11AM), t.q(s, { digits: "1" }))).select).toBe("dial");
+    expect((await Flow.connect(t.ctx(MON_11AM), t.q(s))).destination.numbers).toEqual([PHONES.Jinofer]);
+  });
+
+  it("keeps the rest of the call in English: sticky offer, connecting and voicemail", async () => {
+    const t = await setupLive();
+    await t.store.update("team_members", t.member("Hiren").id, { extension: "205" });
+    await withGstSticky(t);
+    const s = t.sid();
+    const now = t.ctx(at(MON_11AM, 24));
+    await Flow.start(now, t.q(s));
+    await Flow.input(now, t.q(s, { digits: "0" }));
+    expect((await Flow.input(now, t.q(s, { digits: "6" }))).select).toBe("sticky");
+    expect((await Flow.gather(now, t.q(s))).gather_prompt.text).toBe("For GST, you last spoke with Hiren. Press 1 to talk to Hiren, or press 2 for our CRM team.");
+    await Flow.input(now, t.q(s, { digits: "1" }));
+    expect(await Flow.prompt(now, t.q(s))).toBe("Connecting you to Hiren. Next time, dial extension 2 0 5 followed by hash to reach Hiren directly.");
+
+    await Flow.connect(now, t.q(s));
+    await Flow.connect(now, t.q(s, { DialCallStatus: "no-answer", DialWhomNumber: "09811100002" }));
+    await Flow.connect(now, t.q(s, { DialCallStatus: "busy", DialWhomNumber: "09811100001" }));
+    expect(await Flow.prompt(now, t.q(s))).toBe("Our team is busy right now. We will call you back shortly.");
+  });
+
+  it("an empty English option turns the feature off: 0 is a wrong key again", async () => {
+    const t = await setupLive();
+    const { loadRoutingConfig } = await import("@/lib/routing/department.service");
+    const prompts = (await loadRoutingConfig(t.store)).prompts;
+    await t.store.insert("routing_config", { key: "prompts", value: { ...prompts, language_option: "" } });
+    const s = t.sid();
+    await Flow.start(t.ctx(MON_11AM), t.q(s));
+    expect((await Flow.gather(t.ctx(MON_11AM), t.q(s))).gather_prompt.text).not.toContain("English");
+    await Flow.input(t.ctx(MON_11AM), t.q(s, { digits: "0" }));
+    expect((await Flow.gather(t.ctx(MON_11AM), t.q(s))).gather_prompt.text).toMatch(/^Maaf kijiye/);
+  });
+
+  it("the simulator's menu prompt includes the English option", async () => {
+    const t = await setupLive();
+    const step = await E.startInbound(t.ctx(MON_11AM), { from: "+919909022001" });
+    expect(step.prompt).toMatch(/^For English, press 0\. Single Key Advisory/);
+    const en = await E.handleInput(t.ctx(MON_11AM), step.callId, "0");
+    expect(en).toMatchObject({ state: "greeting" });
+    expect(en.prompt).toMatch(/^Welcome to Single Key Advisory/);
   });
 });
 

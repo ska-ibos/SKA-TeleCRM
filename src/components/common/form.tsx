@@ -194,6 +194,37 @@ export function Select({
 }
 
 /* ======================================================================
+ * MultiSelect: pick several values from a dropdown. Chosen values show as
+ * chips (× removes one); the dropdown lists only what is not chosen yet.
+ * Built on Select, so search and keyboard behave the same.
+ * ====================================================================== */
+export function MultiSelect({ value, onChange, options, placeholder = "Add…", invalid, "aria-label": ariaLabel, max }: {
+  value: string[]; onChange: (value: string[]) => void; options: Option[]; placeholder?: string; invalid?: boolean; "aria-label"?: string; max?: number;
+}) {
+  const chosen = value.map((v) => options.find((o) => o.value === v) ?? { value: v, label: "Unknown" });
+  const rest = options.filter((o) => !value.includes(o.value));
+  const full = max !== undefined && value.length >= max;
+  return (
+    <div className="space-y-2">
+      {chosen.length > 0 && (
+        <ul className="flex flex-wrap gap-1.5" aria-label={ariaLabel ? `${ariaLabel}: chosen` : undefined}>
+          {chosen.map((o) => (
+            <li key={o.value} className="fade-in flex items-center gap-1 rounded-lg bg-brand-50 py-1 pl-2.5 pr-1 text-sm text-brand-900 ring-1 ring-inset ring-brand-200">
+              <span className="truncate">{o.label}</span>
+              <button type="button" onClick={() => onChange(value.filter((v) => v !== o.value))} aria-label={`Remove ${o.label}`}
+                className="grid h-5 w-5 place-items-center rounded-md text-brand-700 transition hover:bg-brand-100">×</button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <Select value="" onChange={(v) => v && !value.includes(v) && onChange([...value, v])} options={rest} invalid={invalid}
+        disabled={full || !rest.length} aria-label={ariaLabel}
+        placeholder={full ? `At most ${max}` : !rest.length ? (options.length ? "All added" : "Nothing to choose") : placeholder} />
+    </div>
+  );
+}
+
+/* ======================================================================
  * Phone input: only accepts characters a phone number can contain, and
  * reports whether the number is valid (Indian 10-digit mobiles, 0-prefixed
  * landlines, +country numbers). Pair with `phoneError` / `phoneHint`.

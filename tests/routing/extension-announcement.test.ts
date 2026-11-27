@@ -5,7 +5,7 @@ import { clientContacts, getClientDetail } from "@/lib/services/client.service";
 import { listCalls } from "@/lib/services/call.service";
 import { routingConfigSchema } from "@/lib/validations";
 import { DEFAULT_CONNECTING_PROMPT, DEFAULT_ROUTING_CONFIG } from "@/lib/constants";
-import { at, MON_11AM, setup } from "../helpers";
+import { at, MON_11AM, setPrompts, setup } from "../helpers";
 import type { Department, TeamMember } from "@/types";
 
 describe("connecting announcement", () => {
@@ -42,7 +42,7 @@ describe("connecting announcement", () => {
   it("uses an edited template from settings", async () => {
     const t = await setup();
     await t.store.update("team_members", t.member("Jinofer").id, { extension: "14" });
-    await t.store.insert("routing_config", { key: "prompts", value: { ...DEFAULT_ROUTING_CONFIG.prompts, connecting: "{name} ka extension {extension} hai." } });
+    await setPrompts(t.store, { connecting: "{name} ka extension {extension} hai." });
     const s = await E.startInbound(t.ctx(MON_11AM), { from: t.phone });
     expect((await E.handleInput(t.ctx(MON_11AM), s.callId, "1")).prompt).toBe("Jinofer ka extension 1 4 hai.");
   });
@@ -50,7 +50,7 @@ describe("connecting announcement", () => {
 
 describe("routing settings", () => {
   it("prompts saved before the announcement existed still get the default", async () => {
-    const t = await setup();
+    const t = await setup({ defaultLanguage: true });
     const { connecting: _c, ...old } = DEFAULT_ROUTING_CONFIG.prompts;
     await t.store.insert("routing_config", { key: "prompts", value: { ...old, greeting: "Custom greeting for testing" } });
     const cfg = await loadRoutingConfig(t.store);

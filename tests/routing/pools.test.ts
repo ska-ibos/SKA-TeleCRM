@@ -5,6 +5,7 @@ import type { TelephonyProvider } from "@/lib/telephony/provider.interface";
 import type { EngineCtx } from "@/lib/routing/routing.engine";
 import type { Call, Department, TeamMember } from "@/types";
 import { at, MON_11AM, setup } from "../helpers";
+import { DEFAULT_ROUTING_CONFIG } from "@/lib/constants";
 
 async function setConfig(store: Awaited<ReturnType<typeof setup>>["store"], key: string, value: unknown) {
   if (await store.get("routing_config", key)) await store.update("routing_config", key, { value });
@@ -14,8 +15,9 @@ const gst = async (t: Awaited<ReturnType<typeof setup>>) =>
   (await t.store.list<Department>("departments", { eq: { ivr_key: 6 } }))[0];
 
 describe("CRM desk queue", () => {
-  it("tries the next free desk member before voicemail", async () => {
+  it("tries the next free desk member before voicemail (hold queue off)", async () => {
     const t = await setup();
+    await setConfig(t.store, "hold_queue", { ...DEFAULT_ROUTING_CONFIG.hold_queue, enabled: false });
     await t.store.update("team_members", t.member("Komal").id, { is_crm_desk: true });
     const s = await E.startInbound(t.ctx(MON_11AM), { from: t.phone });
     expect((await E.handleInput(t.ctx(MON_11AM), s.callId, "1")).agent?.name).toBe("Jinofer");

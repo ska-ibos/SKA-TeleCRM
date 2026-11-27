@@ -5,6 +5,7 @@ import type { z } from "zod";
 import type { clientCreateSchema, clientSchema, phoneCreateSchema } from "../validations";
 import { audit } from "./audit.service";
 import { canSeeClient, type Scope } from "./access.service";
+import { attachCallNotes } from "./note.service";
 
 /**
  * Caller identification. A number shared by several clients (common for group companies
@@ -198,9 +199,11 @@ export async function linkCallToClient(store: Store, callId: string, clientId: s
   const unlinked = (await store.list<Call>("calls", { eq: { from_number: phone }, limit: 500 }))
     .concat(await store.list<Call>("calls", { eq: { to_number: phone }, limit: 500 }))
     .filter((c) => !c.client_id || c.id === callId);
-  for (const c of new Map(unlinked.map((x) => [x.id, x])).values()) {
+  const linked = [...new Map(unlinked.map((x) => [x.id, x])).values()];
+  for (const c of linked) {
     await store.update("calls", c.id, { client_id: clientId });
   }
-  await audit(store, actorId, "link_caller", "call", callId, { client_id: clientId, phone, calls: unlinked.length });
+  const notes = await attachCallNotes(store, linked.map((c) => c.id), clientId); // call-only notes now belong to the client
+  await audit(store, actorId, "link_caller", "call", callId, { client_id: clientId, phone, calls: unlinked.length, notes });
   return { client_id: clientId, phone, calls: unlinked.length };
 }

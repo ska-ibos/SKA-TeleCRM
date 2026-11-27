@@ -53,11 +53,34 @@ one are skipped on live calls (the caller goes to the CRM desk instead).
 ⑨ Passthru  "end"       <APP>/api/exotel/flow/end?token=<T>   → Hangup
 ```
 
+### The flow as actually built (2026-11-25, app "singlekeyadvisory1 Landing Flow", id 1374245)
+
+The classic App Bazaar editor (`my.exotel.com/<sid>/flows/edit/<id>`) differs from the plan above in three ways:
+
+1. **No visible "go back" option.** A box can only receive a newly dropped box. The editor stores each link as a hidden `next`-style value holding the target's path (`start/<id>/<id>…`). Setting that value to an earlier box's path makes a loop, and it saves. This was used for: input Passthru → Switch Case, and Switch Case `sticky` → the same Gather. **More loops made Exotel's save hang and then fail with "An unknown error occurred"** (the Gather's no-input exit → Switch Case, and links across branches). Keep to these two.
+2. **The Gather's "no input" exit can't loop**, so it goes to `<APP>/api/exotel/flow/noinput?token=<T>`, which rings the CRM desk (`Engine.handleNoInput`), then its own Greeting → Connect → end / voicemail branch. Exotel already repeats the menu once before taking this exit.
+3. **This trial account has no Voicemail applet.** "Nobody answers", the `voicemail` case and after hours all run Greeting (prompt) → Passthru `voicemail` → Hangup. The caller hears the message and TeleCRM creates the callback reminder, but **no voicemail is recorded**. Ask Exotel to enable the Voicemail applet, then put it between the Greeting and the Passthru. Until then, word Settings → *Voicemail / after-hours prompts* as "we will call you back" rather than "leave a message".
+
+```
+Start → Passthru start ─ok→ Switch Case
+   menu, sticky → Gather (URL; fallback = same URL)
+        digits      → Passthru input ─ok→ (loop) Switch Case
+        no input    → Passthru noinput → Greeting prompt → Connect* 
+        URL failure → Hangup
+   dial      → Greeting prompt → Connect*
+   voicemail → Greeting prompt → Passthru voicemail → Hangup
+   ended, default → Hangup
+Connect* (configure via URL, primary + fallback = connect URL, record on, no-answer = redirect)
+   after the conversation ends → Passthru end → Hangup
+   if nobody answers / didn't dial → Greeting prompt → Passthru voicemail → Hangup
+```
+
+Not wired yet: the Passthrus' "if the URL returns anything else" exits (server down). Exotel then ends the call.
+
+**When `APP_BASE_URL` changes** (a new tunnel address), every URL in these boxes must be changed: about 16 fields across Passthru, Gather, Greeting (Read Text) and Connect.
+
 Notes:
-- **One Switchcase** with five cases: `menu`, `sticky`, `dial`, `voicemail`, `ended`. Every
-  Passthru that answers with `{"select": …}` (start, input) leads to it. If Exotel's flow
-  builder does not allow two applets to point at one Switchcase, add a second identical
-  Switchcase after ④.
+- **One Switchcase** with five cases: `menu`, `sticky`, `dial`, `voicemail`, `ended`.
 - **Fallbacks:** for every applet set the error / timeout path to a Connect applet that rings
   the CRM desk group directly, so a server problem never drops a call. Set the Gather and
   Connect *Fallback URL* to the same URL (Exotel retries it if the first attempt fails).
@@ -71,10 +94,10 @@ Notes:
 
 | Step | Response |
 |---|---|
-| `start`, `input` | `text/plain` body `{"select":"menu" \| "sticky" \| "dial" \| "voicemail" \| "ended"}` |
+| `start`, `input`, `noinput` | `text/plain` body `{"select":"menu" \| "sticky" \| "dial" \| "voicemail" \| "ended"}` |
 | `gather` | JSON: `gather_prompt.text` (welcome by name + recording notice + menu, or the sticky sub-menu), `max_input_digits` 7, `finish_on_key` `#`, `input_timeout` 4 s, `repeat_menu` 1 |
 | `prompt` | `text/plain` text to speak ("Connecting you to Hiren … extension 2 0 5", voicemail or after-hours message). Answers HEAD with the same headers |
-| `connect` | JSON: `destination.numbers` = the agent's mobile, `fetch_after_attempt: true`, `record: true`, `max_ringing_duration` 30 |
+| `connect` | JSON: `destination.numbers` = the agent's mobile, `fetch_after_attempt: true`, `record: true`, `max_ringing_duration` 30, `music_on_hold` from Settings → Hold queue & hold music (`default_tone` / `operator_tone` / `custom_tone` + link). While the caller is on hold (nobody on the CRM desk free) each re-fetch returns the next desk member, never the same number twice in a row ([hold queue](operations-ivr.md#hold-queue-and-hold-music-2026-11-27)). The flow editor's Music on hold and "Queue the caller?" fields are ignored for this URL-configured Connect |
 | `end`, `voicemail` | `text/plain` `{"select":"ended"}` |
 
 ### How the steps map to the routing engine
@@ -83,6 +106,7 @@ Notes:
 |---|---|
 | start / first Gather | `startInbound` (caller ID, after-hours check). Registered once per `CallSid` |
 | input (`digits`, quotes and `#` stripped) | `handleInput` (extension / key 1–9) or `handleStickyChoice` |
+| noinput (Gather's "no input" exit) | `handleNoInput` → CRM desk (from the menu or the sticky offer), else voicemail when no desk member is reachable |
 | Connect re-fetch with `DialCallStatus` busy / no-answer / failed | `handleDialResult` → CRM desk number, or voicemail (same number again so Exotel stops) |
 | end (`DialCallStatus=completed`) | answered by the rung agent → `hangup` (duration from the leg's `OnCallDuration`) |
 | voicemail (`RecordingUrl`) | `leaveVoicemail` → callback reminder + recording link saved |
@@ -135,8 +159,9 @@ Needs `CRON_SECRET` (Vercel sends it as `Authorization: Bearer …`). Each run:
   Exotel's Call Details API about inbound calls still open after 15 min and closes them
   (missed + callback reminder, or completed if they were connected), saving the recording link.
   The database job `tc-close-stale-calls` still closes anything left after 6 h.
-- **Recordings** — copies Exotel recordings into the private `telecrm-recordings` bucket
-  (Exotel keeps them ~6 months). Playback (`/api/recordings`) uses the copy once it exists,
+- **Recordings** — copies Exotel recordings to Google Drive, in client → agent → date folders
+  (Exotel keeps them ~6 months). See [recordings-google-drive.md](recordings-google-drive.md), which
+  also covers the 10-minute run. Playback (`/api/recordings`) uses the Drive copy once it exists,
   otherwise streams Exotel's file through the server; URLs never reach the browser.
 
 `vercel.json` schedules it daily (Vercel's free plan allows one run a day). On a Pro plan set

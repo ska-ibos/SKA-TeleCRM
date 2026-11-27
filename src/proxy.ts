@@ -6,7 +6,7 @@ import { updateSession } from "./lib/supabase/middleware";
  * redirects anonymous users to /login. Fine-grained role checks happen in API routes.
  */
 // Exotel webhooks (?token=) and scheduled jobs (Bearer CRON_SECRET) authenticate themselves
-const PUBLIC = ["/login", "/api/auth/demo", "/api/auth/login", "/api/auth/config", "/api/exotel/", "/api/cron/", "/api/reminders/dispatch"];
+const PUBLIC = ["/login", "/api/auth/demo", "/api/auth/login", "/api/auth/config", "/api/exotel/", "/api/cron/", "/api/reminders/dispatch", "/api/recordings/archive"];
 
 export async function proxy(req: NextRequest) {
   const path = req.nextUrl.pathname;
