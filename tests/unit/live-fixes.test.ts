@@ -58,7 +58,7 @@ describe("English prompts", () => {
     expect(cfg.success).toBe(true);
     expect(cfg.data!.prompts.main_language).toBe("en");
     expect(cfg.data!.prompts.language_option).toBe("Hindi mein baat karne ke liye 0 dabaiye.");
-    expect(cfg.data!.prompts.after_hours_en).toMatch(/Monday to Saturday/);
+    expect(cfg.data!.prompts.after_hours_en).toMatch(/open {days}, {opens} to {closes}/); // filled from the office hours when spoken
     expect(cfg.data!.prompts.known_caller_en).toBe("Hello {name}!");
     expect(cfg.data!.prompts.greeting_en).toMatch(/^Welcome to Single Key Advisory/);
     expect(cfg.data!.prompts.sticky_offer_en).toContain("{name}");

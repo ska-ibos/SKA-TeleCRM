@@ -52,6 +52,8 @@ export interface CallSession {
 export interface CallTransfer {
   id: string; call_id: string; from_member_id: string | null; to_member_id: string;
   department_id: string | null; status: "initiated" | "answered" | "busy" | "no_answer" | "failed"; created_at: string;
+  /** "Call back from colleague" (migration 20261127000002): the outbound call from the colleague to the client. */
+  callback_call_id?: string | null;
 }
 export interface Note { id: string; client_id: string | null; call_id: string | null; author_id: string | null; body: string; created_at: string }
 export interface Tag { id: string; name: string; color: string; created_at: string }

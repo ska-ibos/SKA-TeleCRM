@@ -4,6 +4,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { cx } from "./ui";
 import { useUser } from "../layout/UserContext";
 import type { Permission } from "@/lib/constants";
+import { OPEN_PARAM } from "@/lib/utils/open-param";
 
 /**
  * `icon` is an element (`<Bell className="h-4 w-4" />`), not a component: the pages that use
@@ -29,6 +30,7 @@ function TabsInner({ tabs }: { tabs: TabDef[] }) {
   const current = visible.find((t) => t.id === want) ?? visible[0];
   const select = (id: string) => {
     const next = new URLSearchParams(params.toString());
+    next.delete(OPEN_PARAM); // the previewed item belongs to the tab it was picked on
     if (id === visible[0].id) next.delete("tab"); else next.set("tab", id);
     const qs = next.toString();
     router.replace(qs ? `${path}?${qs}` : path, { scroll: false });

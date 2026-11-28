@@ -21,7 +21,8 @@ export async function apiFetch<T = unknown>(url: string, opts: { method?: string
   }
   const json = await res.json().catch(() => null);
   if (!res.ok || !json?.ok) {
-    if (res.status === 401 && typeof window !== "undefined") window.location.href = "/login";
+    // session expired: go to sign-in. Not on the login page itself, where 401 means a wrong password.
+    if (res.status === 401 && typeof window !== "undefined" && window.location.pathname !== "/login") window.location.href = "/login";
     const e = json?.error;
     const fields = e?.details && typeof e.details === "object" ? (e.details as Record<string, string>) : {};
     throw new ApiError(res.status, e?.code ?? "error", e?.message ?? `Request failed (${res.status})`, fields);

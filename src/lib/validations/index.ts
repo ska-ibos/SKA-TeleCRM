@@ -138,7 +138,8 @@ function promptRules(label: string, d: Partial<Record<PromptKey, string>>) {
   return {
     greeting: opt(trimmed(10, 1000, `Greeting${label}`), "greeting"),
     reprompt: opt(trimmed(5, 500, `Re-prompt${label}`), "reprompt"),
-    after_hours: opt(trimmed(10, 1000, `After-hours message${label}`), "after_hours"),
+    after_hours: opt(trimmed(10, 1000, `After-hours message${label}`)
+      .refine(only(["{days}", "{opens}", "{closes}"]), allowedMsg(["{days}", "{opens}", "{closes}"])), "after_hours"),
     connecting: opt(trimmed(10, 300, `Connecting announcement${label}`)
       .refine((v) => v.includes("{extension}"), "Include {extension} so the caller hears the number")
       .refine(only(["{name}", "{extension}"]), allowedMsg(["{name}", "{extension}"])), "connecting"),
@@ -173,7 +174,7 @@ export const holdQueueSchema = z.object({
   enabled: z.boolean(),
   max_wait_sec: z.number({ error: "Enter the number of seconds" }).int("Whole seconds only")
     .min(30, "At least 30 seconds").max(600, "At most 600 seconds (10 minutes)"),
-  music: z.enum(["default", "ringtone", "custom"], { error: "Pick the hold music" }),
+  music: z.enum(["telecrm", "default", "ringtone", "custom"], { error: "Pick the hold music" }),
   music_url: z.string().trim().max(500, "Must be at most 500 characters").default(""),
 }).superRefine((h, ctx) => {
   if (h.music !== "custom") return;
@@ -218,17 +219,8 @@ export const dateRangeSchema = z.object({
   for (const i of isoRangeIssues(r.from, r.to)) ctx.addIssue({ code: "custom", path: [i.path], message: i.message });
 });
 
-/* ---------- telephony / simulator ---------- */
+/* ---------- telephony ---------- */
 const at = z.iso.datetime({ offset: true }).optional();
-export const simulatorSchema = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("start"), from: phoneSchema, at, idempotencyKey: z.string().min(8).max(100) }),
-  z.object({ action: z.literal("input"), callId: uuid, digits: z.string().regex(/^[0-9*#]{0,6}$/, "Digits only"), at, idempotencyKey: z.string().min(8).max(100) }),
-  z.object({ action: z.literal("sticky"), callId: uuid, digit: z.string().max(1), at, idempotencyKey: z.string().min(8).max(100) }),
-  z.object({ action: z.literal("dial_result"), callId: uuid, result: z.enum(["answered", "busy", "no_answer", "failed"]), at, idempotencyKey: z.string().min(8).max(100) }),
-  z.object({ action: z.literal("voicemail"), callId: uuid, message: optionalText(500), at, idempotencyKey: z.string().min(8).max(100) }),
-  z.object({ action: z.literal("hangup"), callId: uuid, at, idempotencyKey: z.string().min(8).max(100) }),
-  z.object({ action: z.literal("reset") }),
-]);
 export const outboundSchema = z.object({
   agent_id: uuid, to: phoneSchema, result: z.enum(["answered", "busy", "no_answer", "failed"]).optional(),
   at, idempotencyKey: z.string().min(8).max(100),
@@ -241,6 +233,14 @@ export const reminderCallSchema = z.object({
 export const transferSchema = z.object({
   call_id: uuid, to_member_id: uuid, department_id: uuid.optional().nullable(),
   result: z.enum(["answered", "busy", "no_answer", "failed"]).optional(), at, idempotencyKey: z.string().min(8).max(100),
+});
+/** Transcribe one recording now (call page). `retry` re-tries a failed transcript. */
+export const transcribeSchema = z.object({ recording_id: uuid, retry: z.boolean().optional() });
+/** "Call back from colleague" transfer of a live call. `result` = simulated outcome, simulation only. */
+export const callbackTransferSchema = z.object({
+  call_id: uuid, to_member_id: uuid, department_id: uuid.optional().nullable(),
+  result: z.enum(["answered", "busy", "no_answer", "failed"]).optional(),
+  idempotencyKey: z.string().min(8).max(100),
 });
 /** SKA OS accounts sign in with a username (3-20 chars: letters, numbers, . _) or their email. */
 export const loginSchema = z.object({

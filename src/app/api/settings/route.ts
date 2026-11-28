@@ -9,6 +9,7 @@ import { getProvider } from "@/lib/telephony/provider.factory";
 import { isSupabaseConfigured } from "@/lib/data/store";
 import { whatsappEnabled } from "@/lib/notify/whatsapp";
 import { driveEnabled, driveProblem } from "@/lib/storage/google-drive";
+import { providerLabel, transcriptConfig, transcriptProblem } from "@/lib/transcription/groq";
 
 export const GET = api(async () => {
   const { store, user } = await apiCtx();
@@ -23,6 +24,10 @@ export const GET = api(async () => {
       recordingsDrive: driveEnabled(),
       // "not configured", or what is wrong with the settings (names the variable, never its value)
       recordingsDriveProblem: driveProblem(),
+      // "not configured", what is wrong (names the variable), or null when transcripts work
+      transcriptsProblem: transcriptProblem(),
+      transcriptLanguage: transcriptConfig()?.mode ?? null,
+      transcriptProvider: (() => { const c = transcriptConfig(); return c ? providerLabel(c.provider) : null; })(),
     },
   });
 });

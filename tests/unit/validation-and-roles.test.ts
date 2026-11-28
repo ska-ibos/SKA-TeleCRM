@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clientCreateSchema, extensionSchema, reminderSchema, routingConfigSchema, simulatorSchema, teamMemberSchema } from "@/lib/validations";
+import { clientCreateSchema, extensionSchema, reminderSchema, routingConfigSchema, teamMemberSchema } from "@/lib/validations";
 import { can } from "@/lib/auth/permissions";
 import { DEFAULT_ROUTING_CONFIG } from "@/lib/constants";
 import { decodeDemoSession, encodeDemoSession } from "@/lib/auth/session";
@@ -40,16 +40,13 @@ describe("other schemas", () => {
     expect(routingConfigSchema.safeParse(bad).success).toBe(false);
     expect(routingConfigSchema.safeParse(DEFAULT_ROUTING_CONFIG).success).toBe(true);
   });
-  it("simulator requires idempotency key", () => {
-    expect(simulatorSchema.safeParse({ action: "start", from: "9876543210" }).success).toBe(false);
-  });
 });
 
 describe("roles", () => {
   it.each([
     ["admin", "settings:write", true], ["manager", "settings:write", false], ["agent", "clients:write", false],
     ["crm_desk", "clients:write", true], ["manager", "clients:delete", true], ["crm_desk", "clients:delete", false],
-    ["agent", "simulator:use", true], ["agent", "reports:read", false], ["admin", "audit:read", true], ["manager", "audit:read", false],
+    ["agent", "calls:outbound", true], ["agent", "reports:read", false], ["admin", "audit:read", true], ["manager", "audit:read", false],
   ] as const)("%s %s -> %s", (role, perm, expected) => expect(can(role, perm)).toBe(expected));
 });
 

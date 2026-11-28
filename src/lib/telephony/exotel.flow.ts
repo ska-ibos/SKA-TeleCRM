@@ -4,6 +4,7 @@ import { normalizePhone } from "../utils/phone";
 import { loadRoutingConfig } from "../routing/department.service";
 import { callLanguage, promptsFor, type HoldQueue } from "../constants";
 import * as Engine from "../routing/routing.engine";
+import { holdToneUrl } from "./hold-tone";
 import type { EngineCtx } from "../routing/routing.engine";
 
 /**
@@ -203,9 +204,17 @@ export interface ConnectResponse {
   music_on_hold: { type: "default_tone" | "operator_tone" } | { type: "custom_tone"; value: string };
 }
 
-/** Settings -> Hold music, as Exotel's Connect `music_on_hold`. A custom tone without a valid https link falls back to Exotel's music. */
-export function musicOnHold(h: Pick<HoldQueue, "music" | "music_url">): ConnectResponse["music_on_hold"] {
+/**
+ * Settings -> Hold music, as Exotel's Connect `music_on_hold`. "telecrm" = our own tone at
+ * APP_BASE_URL/api/exotel/hold-tone.wav. Anything that cannot work (no https APP_BASE_URL, a
+ * broken custom link) falls back to Exotel's music rather than risk the call.
+ */
+export function musicOnHold(h: Pick<HoldQueue, "music" | "music_url">, base: string | undefined = process.env.APP_BASE_URL): ConnectResponse["music_on_hold"] {
   if (h.music === "ringtone") return { type: "operator_tone" };
+  if (h.music === "telecrm") {
+    const url = holdToneUrl(base);
+    return url ? { type: "custom_tone", value: url } : { type: "default_tone" };
+  }
   if (h.music === "custom" && /^https:\/\/\S+\.(wav|mp3)(\?\S*)?$/i.test(h.music_url?.trim() ?? "")) return { type: "custom_tone", value: h.music_url.trim() };
   return { type: "default_tone" };
 }
@@ -296,7 +305,10 @@ export async function saveRecording(ctx: EngineCtx, callId: string, url: string 
     await ctx.store.insert("recordings", { call_id: callId, provider_url: url.slice(0, 2000), kind });
   } catch (e) {
     if (!isConflict(e)) throw e; // a parallel callback stored it first
+    return;
   }
+  // copy it to Drive and transcribe it soon, without waiting for the next scheduled run
+  void import("../jobs/background").then((m) => m.runSoon()).catch(() => {});
 }
 
 /* ---------------- outbound click-to-call status callback ---------------- */

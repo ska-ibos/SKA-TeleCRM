@@ -70,7 +70,7 @@ If the new person has an extension, the connecting announcement follows. Edit or
 
 ## Hold queue and hold music (2026-11-27)
 
-Settings → **Hold queue & hold music** (admins). Defaults: hold queue on, longest hold 120 s, Exotel hold music.
+Settings → **Hold queue & hold music** (admins). Defaults: hold queue on, longest hold 120 s, TeleCRM soft chime (migration `20261127000004_telecrm_hold_tone` allows that value).
 
 **When it starts:** the call has reached the CRM desk (key 1, a wrong key or no key, or after a busy/missed extension, sticky agent, key 2 or department team) and **nobody on the desk is free**. That means every desk member is Busy, or every free one has already been rung and missed.
 
@@ -91,7 +91,8 @@ Settings → **Hold queue & hold music** (admins). Defaults: hold queue on, long
 
 | Setting | Exotel `music_on_hold` |
 |---|---|
-| Exotel hold music (default) | `default_tone` |
+| **TeleCRM soft chime (default since 2026-11-27)** | `custom_tone` + `<APP_BASE_URL>/api/exotel/hold-tone.wav`: a calm 16-second chime melody that TeleCRM generates itself (8 kHz mono WAV, `src/lib/telephony/hold-tone.ts`), so callers never sit in silence while phones ring. **Listen** in Settings. Without an https `APP_BASE_URL` it falls back to Exotel's music. The file is public on purpose (Exotel fetches it without a token; it holds nothing private) |
+| Exotel hold music | `default_tone` |
 | Normal ringing tone | `operator_tone` |
 | My own music file (link) | `custom_tone` + the link. It must be https and end in .wav or .mp3; Exotel recommends 8 kHz, 16-bit, mono WAV. An invalid link falls back to Exotel's music |
 
@@ -100,6 +101,13 @@ A custom file can include a spoken line, such as "Thank you for staying on hold"
 **Why not Exotel's "Queue the caller?" switch:** Exotel's own queue only works when the Connect applet dials an Exotel user group (it queues when the group's users are busy on Exotel calls). TeleCRM's Connect applets get their numbers from a link, and in that mode the switch is ignored. Storage: routing config key `hold_queue` (migration `20261127000001_telecrm_hold_queue`); the session keeps `context.hold = { since, rings }`.
 
 ## Office hours
+
+**The after-hours message follows the hours (2026-11-27).** The message uses `{days}`, `{opens}` and `{closes}`, which are filled in from Settings → Office hours each time a caller hears it. Change closing time to 18:00 and callers hear "…Monday to Saturday, 10 AM to 6 PM" (Hindi: "Somvaar se Shanivaar, subah 10 baje se shaam 6 baje tak"). You don't need to edit the text.
+- Settings shows **Callers hear:** under each after-hours box. It updates as you change the hours, even before saving.
+- Days are spoken as ranges ("Monday to Friday"), lists ("Monday, Wednesday and Friday") or "every day". Times are spoken as "6 PM" or "9:30 AM"; in Hindi as "shaam 6 baje" or "subah 9 baj kar 30 minute".
+- Messages saved before this change with the old fixed "10 AM to 7 PM" wording are read as the new default, so they follow the hours too. That was the live database on 2026-11-27, which already had 18:00 as closing time but still said 7 PM. A message you wrote yourself is never changed. Use the three placeholders in it if you want it to follow the hours.
+- The new Hindi default no longer says "Beep ke baad apna sandesh chhodiye", because the trial account records no voicemail.
+- Code: `src/lib/utils/office-hours-text.ts` (`fillOfficeHours`); old-wording upgrade in `upgradePrompts` (`src/lib/constants`). Only these three placeholders are allowed in the after-hours message.
 
 Monday–Saturday, 10:00–19:00, Asia/Kolkata. Outside these hours the after-hours message plays, the caller may leave a voicemail, and a callback reminder is created for the CRM desk, due at the next opening time.
 

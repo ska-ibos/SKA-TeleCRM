@@ -268,3 +268,28 @@ describe("archiveRecordings to Google Drive", () => {
     await expect(drive.folder("ROOTFOLDER01", "A")).rejects.toThrow(/invalid folder id/);
   });
 });
+
+describe("folders deleted in Drive (2026-11-27)", () => {
+  it("are created again for the next recording, even by a server that remembered them", async () => {
+    const { store, call, hiren } = await callWithRecording();
+    const svc = fakeServices();
+    const drive = new DriveClient(CFG, { fetchImpl: svc.fetchImpl }); // the same long-lived client, as on the server
+    expect(await archiveRecordings(store, { drive, fetchImpl: svc.fetchImpl })).toMatchObject({ archived: 1 });
+
+    // someone deletes the client's folder (and everything in it) in Drive
+    const clientFolder = svc.items.find((i) => i.name === "Rahul Client")!;
+    const gone = new Set([clientFolder.id]);
+    for (let changed = true; changed;) {
+      changed = false;
+      for (const i of svc.items) if (!gone.has(i.id) && gone.has(i.parent)) { gone.add(i.id); changed = true; }
+    }
+    for (let i = svc.items.length - 1; i >= 0; i--) if (gone.has(svc.items[i].id)) svc.items.splice(i, 1);
+    expect(svc.paths()).toEqual([]);
+
+    await store.insert<Recording>("recordings", { call_id: call.id, provider_url: "https://recordings.exotel.com/sid/next.mp3", kind: "call" });
+    expect(await archiveRecordings(store, { drive, fetchImpl: svc.fetchImpl })).toMatchObject({ archived: 1, failed: 0 });
+    const paths = svc.paths();
+    expect(paths).toHaveLength(1);
+    expect(paths[0].startsWith(`Rahul Client/${hiren.full_name}/2026-11-23/`)).toBe(true);
+  });
+});

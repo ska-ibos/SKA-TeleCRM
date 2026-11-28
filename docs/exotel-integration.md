@@ -127,10 +127,23 @@ Exotel's message, and the agent sees the reason.
 
 ## 4. Transfers
 
-Exotel has no transfer API on the PSTN plan. The agent transfers on the handset (warm transfer),
-then records the outcome on the call page in TeleCRM (**Transfer call → Did they take the call?**).
-An answered transfer to a department member seeds that department's sticky agent. Only the
-agent on the call, the CRM desk, a manager or an admin can record it.
+Exotel has no transfer API on the PSTN plan, so a live call cannot jump to another phone. There are two ways to hand a call over. Both are on the call page under **Transfer call**; the dashboard's live calls show **Transfer →** on answered calls and open it.
+
+**A. Call back from colleague (default, 2026-11-27).**
+1. The agent picks the colleague (and department), tells the caller "<colleague> will call you right back", and hangs up.
+2. TeleCRM places a click-to-call: Exotel rings the **colleague's mobile first**, then the **client**. It is the same mechanism as *Call now* on reminders. API: `POST /api/call/transfer/callback`, engine `callbackTransfer`.
+3. When the client answers (Exotel's `answered` status callback), the transfer becomes **answered** by itself. The original call now belongs to the colleague, keeping its original answer time, which seeds the colleague's sticky agent for the department. If the colleague or the client doesn't pick up, the transfer closes as no answer or busy, and the trail says "call the client back yourself".
+4. The call page refreshes every 5 s while the call-back rings, and shows a link to the call-back call.
+
+Rules:
+- The colleague must be **Available** and have a **mobile number** on the Team page.
+- The call must have been answered. It may already have ended, and it may be an outbound call.
+- Only one transfer per call can be in progress at a time.
+- Only the agent on the call, the CRM desk, a manager or an admin can do it.
+- On the trial account both mobiles must be verified in Exotel.
+- `tc_call_transfers.callback_call_id` links the transfer to the call-back (migration `20261127000002_telecrm_callback_transfer`).
+
+**B. I already transferred on my phone.** The agent conferences the colleague on the handset (Add call → Merge), then records whether they took the call (**Did they take the call?**). On most networks the conference ends when the agent who started it hangs up. Recording a transfer this way is only offered while the call is live in the IVR session. An answered transfer to a department member seeds that department's sticky agent.
 
 ## 5. Trial account
 

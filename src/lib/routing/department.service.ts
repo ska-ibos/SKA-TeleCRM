@@ -1,6 +1,6 @@
 import type { Store } from "../data/types";
 import type { Department, DepartmentMember, TeamMember } from "@/types";
-import { DEFAULT_ROUTING_CONFIG, type RoutingConfig } from "../constants";
+import { DEFAULT_ROUTING_CONFIG, upgradePrompts, type RoutingConfig } from "../constants";
 
 export async function getDepartmentByKey(store: Store, key: number) {
   const [d] = await store.list<Department>("departments", { eq: { ivr_key: key, is_active: true } });
@@ -37,6 +37,8 @@ export async function loadRoutingConfig(store: Store): Promise<RoutingConfig> {
     cfg[r.key] = def && typeof def === "object" && !Array.isArray(def) && typeof v === "object" && !Array.isArray(v)
       ? { ...def, ...(v as object) } : v;
   }
+  // after-hours messages saved with the hours typed in follow Settings -> Office hours from now on
+  cfg.prompts = upgradePrompts(cfg.prompts as RoutingConfig["prompts"]);
   return cfg as RoutingConfig;
 }
 const safeParse = (s: string) => { try { return JSON.parse(s); } catch { return s; } };

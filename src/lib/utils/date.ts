@@ -67,3 +67,16 @@ export function dueGroup(dueAt: string, now: Date): "Overdue" | "Today" | "Upcom
   const endOfToday = new Date(now); endOfToday.setHours(23, 59, 59, 999);
   return due.getTime() <= endOfToday.getTime() ? "Today" : "Upcoming";
 }
+
+/**
+ * How far a reminder's due time is from now, for chips on the dashboard:
+ * "overdue 2h", "due in 25m", "due now". Rounded down, at most days.
+ */
+export function dueIn(iso: string, now: number = Date.now()): { overdue: boolean; label: string } {
+  const diff = new Date(iso).getTime() - now;
+  if (!Number.isFinite(diff)) return { overdue: false, label: "" };
+  const s = Math.abs(Math.round(diff / 1000));
+  const span = s < 60 ? "" : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 86400)}d`;
+  if (!span) return { overdue: diff < 0, label: "due now" };
+  return diff < 0 ? { overdue: true, label: `overdue ${span}` } : { overdue: false, label: `due in ${span}` };
+}

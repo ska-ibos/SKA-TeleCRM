@@ -50,9 +50,20 @@ Both values are validated when they're used. If one is wrong, **Settings → Sys
 
 Redeploy, then go to **Settings → System → Check Google Drive**. It confirms that the server can sign in, that the folder is on a Shared Drive and that it can add files. If something is wrong, it tells you what.
 
-## 3. Copy recordings every 10 minutes
+## 3. When recordings are copied
 
-`/api/recordings/archive` copies up to 10 new recordings per run. It needs `CRON_SECRET`, like the reminder sender. The daily `/api/cron/maintenance` job also copies recordings, but on Vercel's free plan that is once a day, so schedule the frequent run from the database:
+**On the office PC (`npm start`), this happens by itself (2026-11-27).** When TeleCRM starts, it runs a background job (`src/instrumentation.ts` → `src/lib/jobs/background.ts`). It copies new recordings to Drive, then transcribes them (when `GROQ_API_KEY` is set):
+- every **3 minutes** (`BACKGROUND_JOBS_MINUTES`, 1–60), first run 30 s after start;
+- plus one extra run **about 90 s after a call ends** and Exotel sends its recording link;
+- runs never overlap, and failures (e.g. Exotel hasn't finished the file) are retried on the next run;
+- the server window logs a `[jobs] …` line only when something was copied or failed;
+- `BACKGROUND_JOBS=off` turns it off. It is off on Vercel, which needs the schedule below.
+
+Before this existed nothing ran the copy, which is why the recordings from 26–27 Nov were not on Drive. They are copied on the first run after TeleCRM restarts.
+
+**Deleted folders:** TeleCRM looks up every folder again on each run, so if you delete a client, agent or date folder (or move it to the bin), the next recording creates it again. Before 2026-11-27 a running server remembered the old folder id and would have uploaded into the deleted folder. Recordings already copied into a folder you delete can no longer be played from Drive; their files are gone with the folder. Don't delete the main folder (`GOOGLE_DRIVE_FOLDER_ID`): then every run fails with "Opening the recordings folder failed" until you set a new one.
+
+**On Vercel (or another schedule):** `/api/recordings/archive` copies up to 10 new recordings per run. It needs `CRON_SECRET`, like the reminder sender. The daily `/api/cron/maintenance` job also copies recordings, but on Vercel's free plan that is once a day, so schedule the frequent run from the database:
 
 ```sql
 -- run once in the Supabase SQL editor (replace both placeholders)

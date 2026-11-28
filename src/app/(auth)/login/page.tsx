@@ -1,14 +1,33 @@
 "use client";
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ArrowRight, Eye, EyeOff, FlaskConical, Lock, PhoneCall, Repeat, ShieldCheck, User } from "lucide-react";
+import { ArrowRight, Eye, EyeOff, FlaskConical, Lock, PhoneCall, Repeat, ShieldCheck, TriangleAlert, User } from "lucide-react";
 import { apiFetch } from "@/hooks/useApi";
 import { loginSchema } from "@/lib/validations";
 import { Avatar, Button, ErrorBox, Field, Skeleton, cx } from "@/components/common/ui";
 import { Logo } from "@/components/common/Logo";
 import { RoutingDiagram } from "@/components/auth/RoutingDiagram";
+import { greetingFor, loadRememberedUsername, saveRememberedUsername } from "@/lib/utils/login-prefs";
 import { ROLE_LABELS } from "@/lib/constants";
 import type { AppRole } from "@/types";
+
+/** Shown for a moment after a successful sign-in, while the dashboard loads. */
+function SignedIn() {
+  return (
+    <div className="pop-in flex flex-col items-center gap-3 py-10 text-center" role="status">
+      <span className="relative grid h-16 w-16 place-items-center">
+        <span className="ping-dot absolute inset-0 rounded-full bg-emerald-200" />
+        <span className="relative grid h-16 w-16 place-items-center rounded-full bg-emerald-500 text-white shadow-lift">
+          <svg viewBox="0 0 24 24" className="h-8 w-8" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"><path className="check-draw" d="M5 12.5 10 17.5 19 7.5" /></svg>
+        </span>
+      </span>
+      <div>
+        <p className="font-display text-xl font-medium">Signed in</p>
+        <p className="mt-1 text-sm text-slate-500">Opening your dashboard…</p>
+      </div>
+    </div>
+  );
+}
 
 const inputIcon = "pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400 transition-colors group-focus-within:text-brand-600";
 
@@ -25,7 +44,29 @@ function LoginInner() {
   const [busy, setBusy] = useState(false);
   const [demo, setDemo] = useState<{ id: string; name: string; role: AppRole }[]>([]);
   const [demoId, setDemoId] = useState("demo-admin");
+  const [done, setDone] = useState(false);
+  const [remember, setRemember] = useState(true);
+  const [capsLock, setCapsLock] = useState(false);
+  const [greeting, setGreeting] = useState("Welcome back");
+  const cardRef = useRef<HTMLDivElement>(null);
+  const idRef = useRef<HTMLInputElement>(null), pwRef = useRef<HTMLInputElement>(null);
+  /** Caps Lock state from any key event on the password box. */
+  const trackCaps = (e: React.KeyboardEvent<HTMLInputElement>) => setCapsLock(e.getModifierState?.("CapsLock") ?? false);
+  /** Shake the card on an error, without re-mounting it. Skipped when motion is reduced. */
+  const shake = () => {
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    cardRef.current?.animate?.([{ transform: "translateX(0)" }, { transform: "translateX(-6px)" }, { transform: "translateX(6px)" }, { transform: "translateX(-4px)" }, { transform: "translateX(4px)" }, { transform: "translateX(0)" }], { duration: 380, easing: "ease-out" });
+  };
 
+  // greeting by the viewer's local time (set after mount so server and client markup match)
+  useEffect(() => { setGreeting(greetingFor(new Date().getHours())); }, []);
+  // fill a remembered username; put the cursor where typing starts
+  useEffect(() => {
+    if (mode?.mode !== "supabase") return;
+    const saved = loadRememberedUsername();
+    if (saved) { setIdentifier(saved); pwRef.current?.focus(); }
+    else idRef.current?.focus();
+  }, [mode?.mode]);
   useEffect(() => {
     apiFetch<NonNullable<typeof mode>>("/api/auth/config").then((m) => {
       setMode(m);
@@ -48,16 +89,22 @@ function LoginInner() {
     e.preventDefault();
     setError(null);
     const r = loginSchema.safeParse({ identifier, password });
-    if (!r.success) return setErrors(Object.fromEntries(r.error.issues.map((i) => [i.path[0], i.message])));
+    if (!r.success) { shake(); return setErrors(Object.fromEntries(r.error.issues.map((i) => [i.path[0], i.message]))); }
     setErrors({});
     setBusy(true);
     try {
       await apiFetch("/api/auth/login", { body: r.data });
+      saveRememberedUsername(r.data.identifier, remember);
+      setDone(true);
       router.replace(dest);
       router.refresh();
     } catch (err) {
       setError((err as Error).message);
+      setPassword("");
+      setCapsLock(false);
+      shake();
       setBusy(false);
+      pwRef.current?.focus();
     }
   }
   async function demoLogin() {
@@ -65,18 +112,19 @@ function LoginInner() {
     setError(null);
     try {
       await apiFetch("/api/auth/demo", { body: { accountId: demoId } });
+      setDone(true);
       router.replace(dest);
       router.refresh();
-    } catch (e) { setError((e as Error).message); setBusy(false); }
+    } catch (e) { setError((e as Error).message); shake(); setBusy(false); }
   }
 
   return (
     <div className="grid min-h-screen lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
       {/* ---- brand panel ---- */}
-      <aside className="relative hidden flex-col justify-between overflow-hidden bg-brand-950 p-10 text-white lg:flex xl:p-14">
+      <aside className="login-panel relative hidden max-h-screen flex-col justify-between gap-6 overflow-hidden bg-brand-950 p-10 text-white lg:flex xl:p-14">
         <div className="bg-dots pointer-events-none absolute inset-0" />
-        <div className="pointer-events-none absolute -right-40 -top-40 h-[28rem] w-[28rem] rounded-full bg-brand-600/30 blur-3xl" />
-        <div className="pointer-events-none absolute -bottom-48 -left-24 h-[26rem] w-[26rem] rounded-full bg-brass-500/15 blur-3xl" />
+        <div className="hero-glow pointer-events-none absolute -right-40 -top-40 h-[28rem] w-[28rem] rounded-full bg-brand-600/30 blur-3xl" />
+        <div className="hero-glow pointer-events-none absolute -bottom-48 -left-24 h-[26rem] w-[26rem] rounded-full bg-brass-500/15 blur-3xl [animation-delay:-6s]" />
 
         <div className="fade-in relative flex items-center gap-3">
           <Logo tile="#16453e" className="h-11 w-11" />
@@ -86,17 +134,17 @@ function LoginInner() {
           </div>
         </div>
 
-        <div className="relative space-y-8">
+        <div className="login-panel-body relative space-y-8">
           <div className="stagger">
-            <h1 className="font-display text-4xl font-medium leading-[1.12] tracking-tight xl:text-[3.25rem]">
+            <h1 className="login-title font-display text-4xl font-medium leading-[1.12] tracking-tight xl:text-[3.25rem]">
               Every client call,<br /><span className="text-brass-300">routed to the right person.</span>
             </h1>
-            <p className="mt-5 max-w-md text-[15px] leading-relaxed text-brand-100/85">Operations IVR, sticky-agent routing, missed-call callbacks and a complete client history, all in one place.</p>
+            <p className="login-intro mt-5 max-w-md text-[15px] leading-relaxed text-brand-100/85">Operations IVR, sticky-agent routing, missed-call callbacks and a complete client history, all in one place.</p>
           </div>
-          <div className="animate-float"><RoutingDiagram /></div>
+          <div className="login-diagram animate-float"><RoutingDiagram /></div>
         </div>
 
-        <ul className="fade-in relative flex flex-wrap gap-x-6 gap-y-2 text-sm text-brand-100/85">
+        <ul className="stagger relative flex flex-wrap gap-x-6 gap-y-2 text-sm text-brand-100/85">
           <li className="flex items-center gap-2"><PhoneCall className="h-4 w-4 text-brass-300" />Smart routing</li>
           <li className="flex items-center gap-2"><Repeat className="h-4 w-4 text-brass-300" />Missed-call callbacks</li>
           <li className="flex items-center gap-2"><ShieldCheck className="h-4 w-4 text-brass-300" />Role-based access</li>
@@ -107,7 +155,7 @@ function LoginInner() {
       <main className="relative flex items-center justify-center overflow-hidden p-5 sm:p-8">
         <div className="bg-dots-ink pointer-events-none absolute inset-0 [mask-image:linear-gradient(to_bottom,black,transparent_55%)]" />
         <div className="relative w-full max-w-md">
-          <div className="pop-in card p-6 shadow-lift sm:p-8">
+          <div ref={cardRef} className="pop-in card p-6 shadow-lift sm:p-8">
             <div className="mb-6 flex items-center gap-3 lg:hidden">
               <Logo />
               <div>
@@ -115,7 +163,8 @@ function LoginInner() {
                 <p className="text-xs text-slate-500">Single Key Advisory Pvt. Ltd.</p>
               </div>
             </div>
-            <h2 className="font-display text-[1.75rem] font-medium leading-tight tracking-tight">Welcome back</h2>
+            {done ? <SignedIn /> : <>
+            <h2 className="font-display text-[1.75rem] font-medium leading-tight tracking-tight">{greeting}</h2>
             <p className="mb-6 mt-1 text-sm text-slate-500">Sign in to your Operations workspace.</p>
 
             {error && <div className="mb-4"><ErrorBox key={error} message={error} /></div>}
@@ -130,20 +179,26 @@ function LoginInner() {
                 <Field label="Username or email" error={errors.identifier} required>
                   <div className="group relative">
                     <User className={inputIcon} />
-                    <input className={cx("input pl-10", errors.identifier && "input-error")} type="text" autoComplete="username" autoCapitalize="none" spellCheck={false} placeholder="Your SKA OS username" value={identifier} onChange={(e) => setIdentifier(e.target.value)} />
+                    <input ref={idRef} className={cx("input pl-10", errors.identifier && "input-error")} type="text" maxLength={254} autoComplete="username" autoCapitalize="none" spellCheck={false} placeholder="Your SKA OS username" value={identifier} onChange={(e) => setIdentifier(e.target.value)} />
                   </div>
                 </Field>
                 <Field label="Password" error={errors.password} required>
                   <div className="group relative">
                     <Lock className={inputIcon} />
-                    <input className={cx("input px-10", errors.password && "input-error")} type={showPassword ? "text" : "password"} autoComplete="current-password" placeholder="Your password" value={password} onChange={(e) => setPassword(e.target.value)} />
+                    <input ref={pwRef} className={cx("input px-10", errors.password && "input-error")} type={showPassword ? "text" : "password"} maxLength={200} onKeyDown={trackCaps} onKeyUp={trackCaps} onBlur={() => setCapsLock(false)} aria-describedby={capsLock ? "caps-warning" : undefined} autoComplete="current-password" placeholder="Your password" value={password} onChange={(e) => setPassword(e.target.value)} />
                     <button type="button" onClick={() => setShowPassword((s) => !s)} aria-label={showPassword ? "Hide password" : "Show password"} aria-pressed={showPassword}
                       className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800">
                       {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                     </button>
                   </div>
+                  {capsLock && <p id="caps-warning" role="status" className="fade-in mt-1.5 flex items-center gap-1.5 text-xs font-medium text-amber-700"><TriangleAlert className="h-3.5 w-3.5" />Caps Lock is on</p>}
                 </Field>
-                <Button className="group w-full" loading={busy} type="submit">Sign in{!busy && <ArrowRight className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-0.5" />}</Button>
+                <label className="flex cursor-pointer select-none items-center gap-2 text-sm text-slate-600">
+                  <input type="checkbox" className="h-4 w-4 rounded border-slate-300 accent-brand-600" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+                  Remember my username
+                  <span className="text-xs text-slate-400">(never the password)</span>
+                </label>
+                <Button className="btn-sheen group w-full" loading={busy} type="submit">Sign in{!busy && <ArrowRight className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-0.5" />}</Button>
                 <p className="text-center text-xs text-slate-500">Use your SKA OS username and password.</p>
               </form>
             ) : (
@@ -172,9 +227,10 @@ function LoginInner() {
                     ))}
                   </div>
                 </fieldset>
-                <Button className="group w-full" loading={busy} onClick={demoLogin} disabled={!demo.length}>Continue{!busy && <ArrowRight className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-0.5" />}</Button>
+                <Button className="btn-sheen group w-full" loading={busy} onClick={demoLogin} disabled={!demo.length}>Continue{!busy && <ArrowRight className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-0.5" />}</Button>
               </div>
             )}
+            </>}
           </div>
           <p className="fade-in mt-5 text-center text-xs text-slate-500">Operations team access only</p>
         </div>

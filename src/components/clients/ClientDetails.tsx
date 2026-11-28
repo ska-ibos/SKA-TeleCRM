@@ -66,7 +66,7 @@ export function ClientDetails({ d, reload }: { d: Detail; reload: () => void }) 
 
   const c = d.client;
   return (
-    <div className="grid gap-6 lg:grid-cols-3">
+    <div className="@container"><div className="grid gap-6 @4xl:grid-cols-3">
       <div className="space-y-6">
         <Card title="Client" actions={write && !masterOwned && <>
           <Button size="sm" variant="secondary" onClick={() => setEdit(true)}><Pencil className="h-3 w-3" />Edit</Button>
@@ -138,7 +138,7 @@ export function ClientDetails({ d, reload }: { d: Detail; reload: () => void }) 
         </Card>
       </div>
 
-      <div className="space-y-6 lg:col-span-2">
+      <div className="space-y-6 @4xl:col-span-2">
         <Card title="Add note">
           <textarea className="input min-h-24" maxLength={5000} placeholder="What was discussed? Next steps?" value={note} onChange={(e) => setNote(e.target.value)} />
           <div className="mt-2 flex items-center justify-between">
@@ -170,6 +170,6 @@ export function ClientDetails({ d, reload }: { d: Detail; reload: () => void }) 
       </Modal>
       <ReminderForm open={remind} onClose={() => setRemind(false)} clientId={c.id} onSaved={reload} />
       <OutboundDialog open={dial} onClose={() => setDial(false)} phones={d.phones.map((p) => p.phone)} onDone={reload} />
-    </div>
+    </div></div>
   );
 }

@@ -8,6 +8,7 @@ import { useUser } from "@/components/layout/UserContext";
 import { routingConfigSchema } from "@/lib/validations";
 import { fmtDateTime } from "@/lib/utils/date";
 import { CharCount, Select, zodErrors, type Option } from "@/components/common/form";
+import { fillOfficeHours } from "@/lib/utils/office-hours-text";
 
 const TIMEZONES: Option[] = (() => {
   let zones: string[] = [];
@@ -20,12 +21,13 @@ type PromptField = PromptKey | `${PromptKey}_en` | "language_option";
 const baseOf = (k: PromptField) => k.replace(/_en$/, "") as PromptKey | "language_option";
 const PROMPT_LIMIT = (k: PromptField) => (k === "language_option" ? 200 : BASE_LIMITS[baseOf(k) as PromptKey]);
 const PROMPT_LABELS: Record<PromptKey | "language_option", string> = { known_caller: "Known-caller welcome", recording_notice: "Recording notice", sticky_offer: "Sticky-agent offer", voicemail: "Voicemail (team busy)", greeting: "Greeting menu", reprompt: "Re-prompt", after_hours: "After hours", connecting: "Connecting announcement", redirecting: "Busy / redirected", hold: "On hold (everyone busy)", language_option: "Language choice (key 0)" };
-const PROMPT_HINTS: Partial<Record<PromptKey | "language_option", string>> = { hold: "When nobody on the CRM desk is free and the hold queue is on, before the hold music. Leave empty for music only.", language_option: "Spoken just before the menu in the main language. Pressing 0 switches the rest of the call to the other language. Leave empty to turn the choice off.", sticky_offer: "After a department key when a sticky agent exists. Use {department} and {name}; 1 = that agent, 2 = CRM desk.", voicemail: "Played when nobody could take the call.", known_caller: "Spoken first when the caller is a recognised client. {name} = client name. Leave empty to skip.", recording_notice: "Spoken at the start of every live call. Leave empty to skip.", connecting: "Played while an agent with an extension is rung. Use {name} and {extension}.", redirecting: "When the person the caller asked for (extension, sticky agent, key 2) is busy or offline, before the call goes to the CRM desk. {name} = that person. Leave empty to skip." };
+const PROMPT_HINTS: Partial<Record<PromptKey | "language_option", string>> = { after_hours: "Use {days}, {opens} and {closes}: they are filled in from the office hours above, so changing the hours changes this message.", hold: "When nobody on the CRM desk is free and the hold queue is on, before the hold music. Leave empty for music only.", language_option: "Spoken just before the menu in the main language. Pressing 0 switches the rest of the call to the other language. Leave empty to turn the choice off.", sticky_offer: "After a department key when a sticky agent exists. Use {department} and {name}; 1 = that agent, 2 = CRM desk.", voicemail: "Played when nobody could take the call.", known_caller: "Spoken first when the caller is a recognised client. {name} = client name. Leave empty to skip.", recording_notice: "Spoken at the start of every live call. Leave empty to skip.", connecting: "Played while an agent with an extension is rung. Use {name} and {extension}.", redirecting: "When the person the caller asked for (extension, sticky agent, key 2) is busy or offline, before the call goes to the CRM desk. {name} = that person. Leave empty to skip." };
 import { PROMPT_KEYS, type CallLanguage, type PromptKey, type RoutingConfig } from "@/lib/constants";
 import type { AuditLog } from "@/types";
 
 type AuditRow = AuditLog & { actor_name: string };
-type Data = { config: RoutingConfig; audit: AuditRow[]; system: { dataMode: string; telephony: string; telephonyConfigured: boolean; whatsapp: boolean; recordingsDrive: boolean; recordingsDriveProblem: string | null } };
+type Data = { config: RoutingConfig; audit: AuditRow[]; system: { dataMode: string; telephony: string; telephonyConfigured: boolean; whatsapp: boolean; recordingsDrive: boolean; recordingsDriveProblem: string | null; transcriptsProblem: string | null; transcriptLanguage: string | null; transcriptProvider: string | null } };
+const TRANSCRIPT_LABEL: Record<string, string> = { both: "as spoken + English", original: "as spoken", english: "English" };
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 /** Routing configuration, IVR prompts, system status and audit (tab on Settings). */
@@ -78,6 +80,12 @@ export function SettingsPanel() {
             <p className="mt-2 text-xs text-red-600">{q.data.system.recordingsDriveProblem}</p>
           )}
           {admin && q.data.system.recordingsDrive && <DriveTest />}
+          <dl className="mt-3 space-y-3 text-sm">
+            <div className="flex justify-between"><dt className="text-slate-500">Call transcripts</dt><dd><Badge tone={!q.data.system.transcriptsProblem ? "green" : "slate"}>{!q.data.system.transcriptsProblem ? `${q.data.system.transcriptProvider ?? "Groq"} · ${TRANSCRIPT_LABEL[q.data.system.transcriptLanguage ?? "both"]}` : q.data.system.transcriptsProblem === "not configured" ? "not configured" : "setup problem"}</Badge></dd></div>
+          </dl>
+          {admin && q.data.system.transcriptsProblem && q.data.system.transcriptsProblem !== "not configured" && (
+            <p className="mt-2 text-xs text-red-600">{q.data.system.transcriptsProblem}</p>
+          )}
           <p className="mt-3 text-xs text-slate-500">Exotel native sticky is never used — sticky routing is computed by the CRM.</p>
         </Card>
 
@@ -216,7 +224,11 @@ function HoldQueueBox({ cfg, setCfg, errors, setErrors, admin }: {
       </Field>
       <Field label="Hold music" error={errors["hold_queue.music"]} hint="Plays to the caller while any phone rings (also outside the hold queue)">
         <Select value={h.music} onChange={(v) => set({ music: v as typeof h.music })} disabled={!admin} aria-label="Hold music"
-          options={[{ value: "default", label: "Exotel hold music" }, { value: "ringtone", label: "Normal ringing tone" }, { value: "custom", label: "My own music file (link)" }]} />
+          options={[{ value: "telecrm", label: "TeleCRM soft chime (recommended)" }, { value: "default", label: "Exotel hold music" }, { value: "ringtone", label: "Normal ringing tone" }, { value: "custom", label: "My own music file (link)" }]} />
+        {h.music === "telecrm" && (
+          // the same file Exotel plays to callers
+          <audio controls preload="none" src="/api/exotel/hold-tone.wav" className="mt-2 h-8 w-full" aria-label="Listen to the TeleCRM hold tone" />
+        )}
       </Field>
       {h.music === "custom" && (
         <Field label="Music file link" error={errors["hold_queue.music_url"]} hint="https link to a .wav (8 kHz, mono) or .mp3 file">
@@ -240,6 +252,10 @@ function PromptBox({ k, cfg, setCfg, errors, setErrors }: {
       <textarea className={cx("input", k === "language_option" ? "min-h-16" : "min-h-28", errors[key] && "input-error")} maxLength={PROMPT_LIMIT(k)} value={value}
         onChange={(e) => { setCfg({ ...cfg, prompts: { ...cfg.prompts, [k]: e.target.value } }); setErrors((x) => ({ ...x, [key]: "" })); }} />
       <span className="mt-1 flex justify-end"><CharCount value={value} max={PROMPT_LIMIT(k)} /></span>
+      {base === "after_hours" && value.trim() && (
+        // what callers hear today: follows the office hours above, also before saving
+        <p className="mt-1 rounded-lg bg-brand-50/70 px-3 py-2 text-xs text-brand-900"><b>Callers hear:</b> {fillOfficeHours(value, cfg.office_hours, k.endsWith("_en") ? "en" : "hi")}</p>
+      )}
     </Field>
   );
 }

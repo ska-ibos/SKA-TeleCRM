@@ -5,7 +5,10 @@ import * as Engine from "../routing/routing.engine";
 import type { TelephonyProvider } from "../telephony/provider.interface";
 import { saveRecording } from "../telephony/exotel.flow";
 import { loadRoutingConfig } from "../routing/department.service";
-import { type DriveClient, MAX_RECORDING_BYTES, drivePath, getDrive, safeName } from "../storage/google-drive";
+import { type DriveClient, MAX_RECORDING_BYTES, driveFileId, drivePath, getDrive, safeName } from "../storage/google-drive";
+import { isSupabaseConfigured } from "../data/store";
+import { type TranscriptConfig, transcribe, transcriptConfig } from "../transcription/groq";
+import { fmtDateTime } from "../utils/date";
 
 /** Private bucket created by migration 20261119000001. Older recordings archived before the switch to Google Drive live here. */
 export const RECORDINGS_BUCKET = "telecrm-recordings";
@@ -72,40 +75,76 @@ export function drivePlacement(r: Pick<Recording, "id" | "kind">, call: Call, cl
  * uploaded, so a crash between upload and save does not create a second copy.
  * Recordings archived to Supabase Storage before the switch stay there (nothing is deleted).
  */
-export async function archiveRecordings(store: Store, opts: { limit?: number; drive?: DriveClient | null; fetchImpl?: typeof fetch } = {}) {
+/** Download a recording file from Exotel (with the API key for secure recordings). */
+async function downloadExotel(url: string, get: typeof fetch): Promise<{ data: Buffer; type: string }> {
+  if (!/^https:\/\//.test(url)) throw new Error("recording link is not https");
+  const headers: Record<string, string> = {};
+  const auth = exotelAuthHeader(url);
+  if (auth) headers.authorization = auth;
+  const res = await get(url, { headers, signal: AbortSignal.timeout(60_000) });
+  if (!res.ok) throw new Error(`Exotel answered HTTP ${res.status}${res.status === 404 ? " (the recording may not be ready yet)" : ""}`);
+  return readAudio(res, "Exotel");
+}
+
+async function readAudio(res: Response, from: string): Promise<{ data: Buffer; type: string }> {
+  const type = recordingType(res.headers.get("content-type"));
+  if (!type) throw new Error(`${from} did not return audio (content type "${res.headers.get("content-type")?.slice(0, 60)}")`);
+  if (Number(res.headers.get("content-length") ?? 0) > MAX_RECORDING_BYTES) throw new Error("recording is larger than 100 MB");
+  const data = Buffer.from(await res.arrayBuffer());
+  if (!data.length) throw new Error(`${from} returned an empty file`);
+  if (data.length > MAX_RECORDING_BYTES) throw new Error("recording is larger than 100 MB");
+  return { data, type };
+}
+
+/** The recording's audio: the Drive copy, else the Exotel file, else an old Supabase Storage copy. */
+export async function recordingAudio(r: Recording, opts: { drive?: DriveClient | null; fetchImpl?: typeof fetch } = {}): Promise<{ data: Buffer; type: string }> {
+  const driveId = driveFileId(r.storage_path);
+  if (driveId) {
+    const drive = opts.drive === undefined ? getDrive() : opts.drive;
+    if (!drive) throw new Error("the recording is on Google Drive, but Google Drive is not configured");
+    const res = await drive.download(driveId);
+    return readAudio(res, "Google Drive");
+  }
+  if (r.provider_url) return downloadExotel(r.provider_url, opts.fetchImpl ?? fetch);
+  if (r.storage_path && isSupabaseConfigured()) {
+    const { createAdminClient } = await import("@/lib/supabase/server");
+    const { data, error } = await createAdminClient().storage.from(RECORDINGS_BUCKET).download(r.storage_path);
+    if (error || !data) throw new Error("the archived recording could not be opened");
+    return { data: Buffer.from(await data.arrayBuffer()), type: data.type || "audio/mpeg" };
+  }
+  throw new Error("this recording has no file");
+}
+
+/** Client and agent names for a recording's Drive folder (see drivePlacement). */
+async function placementFor(store: Store, r: Pick<Recording, "id" | "kind">, call: Call, ext: string) {
+  const { office_hours } = await loadRoutingConfig(store);
+  const agentId = call.direction === "outbound" ? call.initiated_by ?? call.answered_agent_id : call.answered_agent_id;
+  const [client, agent] = await Promise.all([
+    call.client_id ? store.get<Client>("clients", call.client_id) : null,
+    agentId ? store.get<TeamMember>("team_members", agentId) : null,
+  ]);
+  return { ...drivePlacement(r, call, client?.name ?? null, agent?.full_name ?? null, office_hours.timezone, ext), clientName: client?.name ?? null, agentName: agent?.full_name ?? null };
+}
+
+export async function archiveRecordings(store: Store, opts: { limit?: number; ids?: string[]; drive?: DriveClient | null; fetchImpl?: typeof fetch } = {}) {
   const drive = opts.drive === undefined ? getDrive() : opts.drive;
   if (!drive) return { archived: 0, failed: 0, skipped: "Google Drive not configured" };
+  // look every folder up again on each run: someone may have deleted (or moved) folders in Drive
+  // since the last run, and then they are created again instead of uploading into the bin
+  drive.forgetFolders();
   const get = opts.fetchImpl ?? fetch;
-  const pending = await store.list<Recording>("recordings", { eq: { storage_path: null }, notNull: ["provider_url"], order: { column: "created_at" }, limit: opts.limit ?? 25 });
+  let pending = await store.list<Recording>("recordings", { eq: { storage_path: null }, notNull: ["provider_url"], order: { column: "created_at" }, limit: opts.ids ? 500 : opts.limit ?? 25 });
+  if (opts.ids) pending = pending.filter((r) => opts.ids!.includes(r.id));
   if (!pending.length) return { archived: 0, failed: 0, pending: 0 };
-  const { office_hours } = await loadRoutingConfig(store);
   let archived = 0, failed = 0;
   const errors: string[] = [];
   for (const r of pending) {
     try {
       const call = await store.get<Call>("calls", r.call_id);
       if (!call) throw new Error("call not found");
-      const agentId = call.direction === "outbound" ? call.initiated_by ?? call.answered_agent_id : call.answered_agent_id;
-      const [client, agent] = await Promise.all([
-        call.client_id ? store.get<Client>("clients", call.client_id) : null,
-        agentId ? store.get<TeamMember>("team_members", agentId) : null,
-      ]);
-
-      const headers: Record<string, string> = {};
-      const auth = exotelAuthHeader(r.provider_url!);
-      if (auth) headers.authorization = auth;
-      if (!/^https:\/\//.test(r.provider_url!)) throw new Error("recording link is not https");
-      const res = await get(r.provider_url!, { headers, signal: AbortSignal.timeout(60_000) });
-      if (!res.ok) throw new Error(`Exotel answered HTTP ${res.status}`);
-      const type = recordingType(res.headers.get("content-type"));
-      if (!type) throw new Error(`Exotel did not return audio (content type "${res.headers.get("content-type")?.slice(0, 60)}")`);
-      if (Number(res.headers.get("content-length") ?? 0) > MAX_RECORDING_BYTES) throw new Error("recording is larger than 100 MB");
+      const { data, type } = await downloadExotel(r.provider_url!, get);
       const ext = type.includes("wav") ? "wav" : "mp3";
-      const data = Buffer.from(await res.arrayBuffer());
-      if (!data.length) throw new Error("Exotel returned an empty file");
-      if (data.length > MAX_RECORDING_BYTES) throw new Error("recording is larger than 100 MB");
-
-      const place = drivePlacement(r, call, client?.name ?? null, agent?.full_name ?? null, office_hours.timezone, ext);
+      const place = await placementFor(store, r, call, ext);
       const folder = await drive.folderPath(place.folders);
       const fileId = (await drive.findFile(folder, place.file)) ?? (await drive.upload(folder, place.file, type, data));
       await store.update("recordings", r.id, { storage_path: drivePath(fileId) });
@@ -119,6 +158,132 @@ export async function archiveRecordings(store: Store, opts: { limit?: number; dr
     }
   }
   return { archived, failed, pending: pending.length, ...(errors.length ? { errors: errors.slice(0, 5) } : {}) };
+}
+
+/* ---------------- transcripts (Groq Whisper or Google Gemini, 2026-11-27, docs/call-transcripts.md) ---------------- */
+
+/** Automatic retries stop after this many failures; "Try again" on the call page always works. */
+export const MAX_TRANSCRIPT_ATTEMPTS = 5;
+/** A "working" claim older than this is treated as a crashed run and may be taken over. */
+const STALE_CLAIM_MS = 10 * 60_000;
+
+type TranscribeOpts = { drive?: DriveClient | null; fetchImpl?: typeof fetch; cfg?: TranscriptConfig | null; now?: Date; retry?: boolean };
+
+/** The .txt saved next to the recording on Drive: call details, then the transcript(s). */
+export function transcriptFile(r: Recording, call: Call, names: { client: string | null; agent: string | null }): string {
+  const other = call.direction === "inbound" ? call.from_number : call.to_number;
+  const head = [
+    "SKA TeleCRM call transcript",
+    `Client: ${names.client ?? `Unknown caller ${other}`}`,
+    `Number: ${other}`,
+    `Agent: ${r.kind === "voicemail" ? "Voicemail" : names.agent ?? "No agent"}`,
+    `Call: ${call.direction}, ${fmtDateTime(call.started_at)}`,
+    ...(r.transcript_language ? [`Language: ${r.transcript_language}`] : []),
+  ];
+  const parts = [head.join("\n")];
+  if (r.transcript) parts.push(`--- As spoken ---\n${r.transcript}`);
+  if (r.transcript_en) parts.push(`--- English ---\n${r.transcript_en}`);
+  parts.push("Made automatically by speech recognition (Groq Whisper or Google Gemini); names and numbers may be misheard.");
+  return parts.join("\n\n") + "\n";
+}
+
+/** Save (or replace the missing) .txt copy next to the recording on Drive. Returns the saved path. */
+async function saveTranscriptToDrive(store: Store, r: Recording, drive: DriveClient): Promise<string> {
+  const call = await store.get<Call>("calls", r.call_id);
+  if (!call) throw new Error("call not found");
+  const place = await placementFor(store, r, call, "txt");
+  const folder = await drive.folderPath(place.folders);
+  const body = Buffer.from(transcriptFile(r, call, { client: place.clientName, agent: place.agentName }), "utf8");
+  const fileId = (await drive.findFile(folder, place.file)) ?? (await drive.upload(folder, place.file, "text/plain", body));
+  const path = drivePath(fileId);
+  await store.update("recordings", r.id, { transcript_drive_path: path });
+  return path;
+}
+
+/**
+ * Transcribe one recording and save the text on the recording (and as a .txt next to it on
+ * Drive, when Drive is set up). Safe to call from several places at once: the first caller
+ * claims the recording ("working"); others return without calling Groq. A finished transcript
+ * is only re-done with `retry` after a failure; a transcript whose Drive copy is missing just
+ * gets that copy.
+ */
+export async function transcribeRecording(store: Store, recordingId: string, opts: TranscribeOpts = {}) {
+  const cfg = opts.cfg === undefined ? transcriptConfig() : opts.cfg;
+  if (!cfg) return { status: "off" as const, reason: "Transcripts are not set up on the server (GROQ_API_KEY or GEMINI_API_KEY)" };
+  const drive = opts.drive === undefined ? getDrive() : opts.drive;
+  drive?.forgetFolders(); // folders may have been deleted in Drive since the last run
+  const now = opts.now ?? new Date();
+  let r = await store.get<Recording>("recordings", recordingId);
+  if (!r) throw new Error("recording not found");
+  const status = r.transcript_status ?? null;
+
+  if (status === "done") {
+    if (drive && !r.transcript_drive_path) {
+      await saveTranscriptToDrive(store, r, drive).catch((e) => console.error("[transcripts] Drive copy failed", r!.id, (e as Error).message));
+    }
+    return { status: "done" as const };
+  }
+  if (status === "working" && r.transcript_updated_at && now.getTime() - new Date(r.transcript_updated_at).getTime() < STALE_CLAIM_MS) {
+    return { status: "working" as const };
+  }
+  if (status === "failed" && !opts.retry && (r.transcript_attempts ?? 0) >= MAX_TRANSCRIPT_ATTEMPTS) {
+    return { status: "failed" as const, reason: r.transcript_error ?? "failed" };
+  }
+  // claim it: only one caller may send this recording to Groq
+  try {
+    r = await store.update<Recording>("recordings", r.id,
+      { transcript_status: "working", transcript_error: null, transcript_updated_at: now.toISOString(), ...(opts.retry && { transcript_attempts: 0 }) },
+      // taking over a stale "working" claim must also match its time, so two takers cannot both win
+      { expect: status === "working" ? { transcript_status: status, transcript_updated_at: r.transcript_updated_at ?? null } : { transcript_status: status } });
+  } catch {
+    return { status: "working" as const }; // someone else claimed it first
+  }
+
+  try {
+    const { data, type } = await recordingAudio(r, { drive, fetchImpl: opts.fetchImpl });
+    const res = await transcribe(data, type, `recording-${r.id.slice(0, 8)}.${type.includes("wav") ? "wav" : "mp3"}`, cfg, opts.fetchImpl);
+    if (!res.text && !res.textEn) throw new Error("No speech was recognised in this recording");
+    r = await store.update<Recording>("recordings", r.id, {
+      transcript: res.text, transcript_en: res.textEn, transcript_language: res.language,
+      transcript_status: "done", transcript_error: null, transcript_updated_at: new Date().toISOString(),
+    });
+  } catch (e) {
+    const msg = (e as Error).message.slice(0, 500);
+    console.error("[transcripts] failed", r.id, msg);
+    await store.update("recordings", r.id, {
+      transcript_status: "failed", transcript_error: msg, transcript_attempts: (r.transcript_attempts ?? 0) + 1, transcript_updated_at: new Date().toISOString(),
+    });
+    return { status: "failed" as const, reason: msg };
+  }
+  if (drive) {
+    // the transcript is saved either way; a missing Drive copy is retried by the next batch run
+    await saveTranscriptToDrive(store, r, drive).catch((e) => console.error("[transcripts] Drive copy failed", r!.id, (e as Error).message));
+  }
+  return { status: "done" as const };
+}
+
+/**
+ * Batch job (from /api/recordings/archive and the daily maintenance): transcribe recordings
+ * that have none yet, retry failures (up to MAX_TRANSCRIPT_ATTEMPTS), and add missing Drive
+ * copies. Small batches keep within Groq's free-plan limits (20 requests a minute).
+ */
+export async function transcribeRecordings(store: Store, opts: Omit<TranscribeOpts, "retry"> & { limit?: number } = {}) {
+  const cfg = opts.cfg === undefined ? transcriptConfig() : opts.cfg;
+  if (!cfg) return { done: 0, failed: 0, skipped: "GROQ_API_KEY not set" };
+  const drive = opts.drive === undefined ? getDrive() : opts.drive;
+  const all = await store.list<Recording>("recordings", { order: { column: "created_at" }, limit: 1000 });
+  const todo = all.filter((r) => {
+    const s = r.transcript_status ?? null;
+    if (s === "done") return !!drive && !r.transcript_drive_path;
+    if (s === "failed") return (r.transcript_attempts ?? 0) < MAX_TRANSCRIPT_ATTEMPTS;
+    return !!(r.storage_path || r.provider_url);
+  }).slice(0, opts.limit ?? 5);
+  let done = 0, failed = 0;
+  for (const r of todo) {
+    const res = await transcribeRecording(store, r.id, { ...opts, cfg, drive }).catch((e) => ({ status: "failed" as const, reason: (e as Error).message }));
+    if (res.status === "done") done++; else if (res.status === "failed") failed++;
+  }
+  return { done, failed, checked: todo.length };
 }
 
 /**

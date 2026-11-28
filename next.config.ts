@@ -11,7 +11,8 @@ const nextConfig: NextConfig = {
       { source: "/notes", destination: "/reminders?tab=notes", permanent: false },
       { source: "/departments", destination: "/team?tab=departments", permanent: false },
       { source: "/extensions", destination: "/team?tab=extensions", permanent: false },
-      { source: "/simulator", destination: "/settings?tab=simulator", permanent: false },
+      // the call simulator was removed on 2026-11-28
+      { source: "/simulator", destination: "/settings", permanent: false },
     ];
   },
   async headers() {

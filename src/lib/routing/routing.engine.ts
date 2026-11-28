@@ -4,6 +4,7 @@ import type { Call, CallSession, CallTransfer, Department, DialResult, RouteStep
 import type { TelephonyProvider } from "../telephony/provider.interface";
 import { normalizePhone } from "../utils/phone";
 import { isWithinOfficeHours } from "../utils/date";
+import { fillOfficeHours } from "../utils/office-hours-text";
 import { DEFAULT_CONNECTING_PROMPT, DEFAULT_STICKY_PROMPT, LANGUAGE_KEY, OPERATIONS_LINE, callLanguage, mainLanguage, otherLanguage, promptsFor } from "../constants";
 import type { Prompts } from "../constants";
 import { getCrmDeskMembers, getDepartmentByKey, getDepartmentMemberIds, isDepartmentMember, loadRoutingConfig } from "./department.service";
@@ -83,7 +84,10 @@ export async function currentStep(ctx: EngineCtx, callId: string): Promise<Route
       return { ...base, action: "dial", prompt: said || undefined };
     }
     case "connected": return { ...base, action: "connected" };
-    case "voicemail": return { ...base, action: "voicemail", prompt: l.call.after_hours ? P.after_hours : P.voicemail };
+    // {days} {opens} {closes} follow Settings -> Office hours, so the message always matches them
+    case "voicemail": return { ...base, action: "voicemail", prompt: l.call.after_hours
+      ? fillOfficeHours(P.after_hours, cfg.office_hours, callLanguage(cfg.prompts, s.context.language))
+      : P.voicemail };
     default: return { ...base, action: "hangup" };
   }
 }
@@ -477,25 +481,97 @@ export async function transferCall(
 export async function completeTransfer(ctx: EngineCtx, transferId: string, result: DialResult) {
   const t = await ctx.store.get<CallTransfer>("call_transfers", transferId);
   if (!t) throw notFound("Transfer");
-  if (t.status !== "initiated") return { transfer: t, step: await currentStep(ctx, t.call_id) };
-  const l = await load(ctx, t.call_id);
+  // outbound calls (and calls from before sessions existed) have no IVR session: no trail, no step
+  const stepOf = async () => (await sessionFor(ctx, t.call_id)) ? currentStep(ctx, t.call_id) : null;
+  if (t.status !== "initiated") return { transfer: t, step: await stepOf() };
+  const call = await ctx.store.get<Call>("calls", t.call_id);
+  if (!call) throw notFound("Call");
+  const session = await sessionFor(ctx, t.call_id);
+  const record = async (patch: Partial<Call>, trail: string) => {
+    if (session) return save(ctx, { call, session }, patch, {}, trail);
+    if (Object.keys(patch).length) await ctx.store.update<Call>("calls", call.id, patch);
+  };
   const to = (await agentOf(ctx, t.to_member_id))!;
   let transfer: CallTransfer;
   try {
     transfer = await ctx.store.update<CallTransfer>("call_transfers", t.id, { status: result }, { expect: { status: "initiated" } });
   } catch (e) {
     if (!isStaleWrite(e)) throw e; // a duplicate callback already completed it
-    return { transfer: (await ctx.store.get<CallTransfer>("call_transfers", t.id))!, step: await currentStep(ctx, t.call_id) };
+    return { transfer: (await ctx.store.get<CallTransfer>("call_transfers", t.id))!, step: await stepOf() };
   }
+  const viaCallback = !!t.callback_call_id;
   if (result === "answered") {
     const seeds = t.department_id ? await isDepartmentMember(ctx.store, t.department_id, to.id) : false;
-    await save(ctx, l,
-      { answered_agent_id: to.id, routed_agent_id: to.id, answered_at: ctx.now.toISOString(), department_id: t.department_id },
-      {}, `Transfer answered by ${to.full_name}${seeds ? " (sticky seeded)" : ""}`);
+    // the call now belongs to the colleague (this is what seeds the sticky agent). A call-back
+    // keeps the original answer time: the first agent really talked to the caller until then.
+    await record(
+      { answered_agent_id: to.id, routed_agent_id: to.id, department_id: t.department_id, ...(!viaCallback && { answered_at: ctx.now.toISOString() }) },
+      viaCallback ? `Call-back transfer: ${to.full_name} reached the client${seeds ? " (sticky seeded)" : ""}`
+        : `Transfer answered by ${to.full_name}${seeds ? " (sticky seeded)" : ""}`);
   } else {
-    await save(ctx, l, {}, {}, `Transfer to ${to.full_name} failed (${result}); caller stays with current agent`);
+    await record({}, viaCallback ? `Call-back transfer: ${to.full_name} could not reach the client (${result.replace("_", " ")}) - call the client back yourself`
+      : `Transfer to ${to.full_name} failed (${result}); caller stays with current agent`);
   }
-  return { transfer, step: await currentStep(ctx, t.call_id) };
+  return { transfer, step: await stepOf() };
+}
+
+async function sessionFor(ctx: EngineCtx, callId: string): Promise<CallSession | null> {
+  const [s] = await ctx.store.list<CallSession>("call_sessions", { eq: { call_id: callId }, limit: 1 });
+  return s ?? null;
+}
+
+/**
+ * "Call back from colleague" (2026-11-27): hand a live call to another agent without a transfer
+ * API. The agent tells the caller "<colleague> will call you right back" and hangs up; TeleCRM
+ * places a click-to-call that rings the colleague's mobile first, then the client. When the
+ * client answers, the transfer is marked answered (see settleCallbackTransfer) and the call
+ * belongs to the colleague, which seeds their sticky agent for the department.
+ * `result` (simulation only) is the simulated outcome of the call-back.
+ */
+export async function callbackTransfer(
+  ctx: EngineCtx, p: { callId: string; fromMemberId: string | null; toMemberId: string; departmentId?: string | null; result?: DialResult },
+) {
+  const call = await ctx.store.get<Call>("calls", p.callId);
+  if (!call) throw notFound("Call");
+  if (!call.answered_at) throw badRequest("Only a call that someone answered can be transferred");
+  const to = await agentOf(ctx, p.toMemberId);
+  if (!to || !to.is_active) throw notFound("Target agent");
+  if (to.id === call.answered_agent_id) throw conflict(`The call is already with ${to.full_name}`);
+  if (to.status !== "available") throw badRequest(`${to.full_name} is ${to.status} right now. Choose someone who is available.`, { to_member_id: `${to.full_name} is ${to.status}` });
+  if (unreachable(ctx, to)) throw badRequest(`Add a mobile number for ${to.full_name} under Team first: Exotel rings them before the client`, { to_member_id: "No mobile number on the Team page" });
+  const clientNumber = call.direction === "inbound" ? call.from_number : call.to_number;
+  const from = await agentOf(ctx, p.fromMemberId ?? call.answered_agent_id);
+  // one transfer in flight per call (unique index): a second click gets a clear 409
+  const transfer = await ctx.store.insert<CallTransfer>("call_transfers", {
+    call_id: call.id, from_member_id: from?.id ?? null, to_member_id: to.id, department_id: p.departmentId ?? call.department_id, status: "initiated",
+  });
+  let callback: Call;
+  try {
+    callback = await placeOutbound(ctx, { agentId: to.id, to: clientNumber });
+  } catch (e) {
+    await ctx.store.update<CallTransfer>("call_transfers", transfer.id, { status: "failed" });
+    throw e;
+  }
+  callback = await ctx.store.update<Call>("calls", callback.id, {
+    route_reason: `Call-back transfer from ${from?.full_name ?? "the IVR"} (${to.full_name} rings first, then the client)`,
+    // keep the caller's client even when the number is shared by several clients
+    ...(call.client_id && { client_id: call.client_id }),
+    ...((p.departmentId ?? call.department_id) && { department_id: p.departmentId ?? call.department_id }),
+  });
+  await ctx.store.update<CallTransfer>("call_transfers", transfer.id, { callback_call_id: callback.id });
+  const session = await sessionFor(ctx, call.id);
+  if (session) await save(ctx, { call, session }, {}, {}, `Call-back transfer ${from?.full_name ?? "?"} -> ${to.full_name}: ringing ${to.full_name}, then the client`);
+  if (p.result) {
+    callback = await completeOutbound(ctx, callback.id, p.result);
+    if (p.result !== "answered") callback = await endOutbound(ctx, callback.id);
+  }
+  return { transfer: (await ctx.store.get<CallTransfer>("call_transfers", transfer.id))!, callback };
+}
+
+/** The call-back of a "Call back from colleague" transfer ended or was answered: settle that transfer once. */
+async function settleCallbackTransfer(ctx: EngineCtx, callback: Call, result: DialResult) {
+  const [t] = await ctx.store.list<CallTransfer>("call_transfers", { eq: { callback_call_id: callback.id, status: "initiated" }, limit: 1 });
+  if (t) await completeTransfer(ctx, t.id, result);
 }
 
 /* ---------------- outbound (feeds missed-call routing) ---------------- */
@@ -542,6 +618,8 @@ export async function completeOutbound(ctx: EngineCtx, callId: string, result: D
     // a "Call now" from a reminder that the client picked up closes that reminder
     // never fails the call: a database without migration 20261126000002 just skips this
     if (result === "answered") await completeCallbackReminders(ctx.store, updated).catch((e) => console.error("[reminders] auto-close failed:", (e as Error).message));
+    // a "Call back from colleague" transfer: settle it (a database without migration 20261127000002 skips this)
+    await settleCallbackTransfer(ctx, updated, result).catch((e) => console.error("[transfer] call-back settle failed:", (e as Error).message));
     return updated;
   } catch (e) {
     if (!isStaleWrite(e)) throw e; // duplicate/late callback: keep the first outcome

@@ -1,7 +1,8 @@
 "use client";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AlarmClock, BellRing, PhoneOutgoing, X } from "lucide-react";
+import { AlarmClock, BellRing, Minus, PhoneOutgoing, X } from "lucide-react";
 import { apiFetch, useApi } from "@/hooks/useApi";
 import { Button, useToast } from "@/components/common/ui";
 import { useUser } from "@/components/layout/UserContext";
@@ -79,29 +80,75 @@ export function LiveRemindersProvider({ children }: { children: ReactNode }) {
   return (
     <LiveCtx.Provider value={value}>
       {children}
-      {alerts.length > 0 && (
-        <div className="fixed bottom-4 left-4 z-40 w-[min(22rem,calc(100vw-2rem))] space-y-2 lg:left-68" role="region" aria-label="Due reminders">
-          {alerts.slice(0, 3).map((r) => (
-            <div key={r.id} role="alert" className="slide-in-right rounded-2xl border border-rose-200 bg-white p-4 shadow-lift">
-              <div className="flex items-start gap-3">
-                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-rose-100 text-rose-600"><AlarmClock className="h-4 w-4" /></span>
-                <div className="min-w-0 flex-1">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-rose-600">Callback due</p>
-                  <p className="truncate font-semibold text-slate-900">{r.title}</p>
-                  <p className="truncate text-xs text-slate-500">{fmtDateTime(r.due_at)}{r.client_name ? ` · ${r.client_name}` : ""}</p>
-                </div>
-                <button type="button" onClick={() => dismiss(r.id)} aria-label="Dismiss" className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"><X className="h-4 w-4" /></button>
-              </div>
-              <div className="mt-3 flex items-center gap-2">
-                <CallBackButton reminder={r} onPlaced={() => dismiss(r.id)} />
-                <Link href="/reminders" onClick={() => dismiss(r.id)} className="link text-xs">Open reminders</Link>
-              </div>
-            </div>
-          ))}
-          {alerts.length > 3 && <Link href="/reminders" onClick={() => setAlerts([])} className="block rounded-xl bg-rose-600 px-4 py-2 text-center text-sm font-semibold text-white">+{alerts.length - 3} more due: open reminders</Link>}
-        </div>
-      )}
+      {alerts.length > 0 && <DueDeck alerts={alerts} dismiss={dismiss} dismissAll={() => setAlerts([])} />}
     </LiveCtx.Provider>
+  );
+}
+
+const MINI_KEY = "tc-due-deck-minimised";
+
+/**
+ * Due callbacks as one compact deck (2026-11-28; it used to be up to three full cards that
+ * covered the page). The top card shows the oldest due callback with "Call now"; the others
+ * peek out underneath. It can be minimised to a small pill, which a new alert re-opens. On the
+ * dashboard (which lists the callbacks) it starts as the pill.
+ */
+function DueDeck({ alerts, dismiss, dismissAll }: { alerts: ReminderRow[]; dismiss: (id: string) => void; dismissAll: () => void }) {
+  const [mini, setMini] = useState(false);
+  const count = alerts.length;
+  const lastCount = useRef(count);
+  const onDashboard = usePathname() === "/dashboard";
+  // the dashboard lists every callback already, so the deck starts small there
+  useEffect(() => { try { setMini(onDashboard || sessionStorage.getItem(MINI_KEY) === "1"); } catch { setMini(onDashboard); } }, [onDashboard]);
+  // a newly due callback opens the deck again
+  useEffect(() => { if (count > lastCount.current) setMini(false); lastCount.current = count; }, [count]);
+  const minimise = (v: boolean) => { setMini(v); try { sessionStorage.setItem(MINI_KEY, v ? "1" : "0"); } catch { /* ignore */ } };
+  const top = alerts[0];
+  const behind = Math.min(count - 1, 2);
+
+  if (mini) {
+    return (
+      <button type="button" onClick={() => minimise(false)} aria-label={`Show ${count} due ${count === 1 ? "callback" : "callbacks"}`}
+        className="pop-in fixed bottom-4 left-4 z-40 inline-flex items-center gap-2 rounded-full bg-rose-600 py-2 pl-2 pr-4 text-sm font-semibold text-white shadow-lift transition duration-200 ease-soft hover:-translate-y-0.5 hover:bg-rose-700 lg:left-68">
+        <span className="relative grid h-7 w-7 place-items-center rounded-full bg-white/20">
+          <span className="ping-dot absolute inset-0 rounded-full bg-white/30" />
+          <AlarmClock className="relative h-4 w-4" />
+        </span>
+        {count} {count === 1 ? "callback" : "callbacks"} due
+      </button>
+    );
+  }
+  return (
+    <div className="fixed bottom-4 left-4 z-40 w-[min(21rem,calc(100vw-2rem))] lg:left-68" role="region" aria-label="Due callbacks" style={{ paddingBottom: behind * 6 }}>
+      <div className="relative">
+        {/* the cards waiting behind, peeking out below */}
+        {Array.from({ length: behind }, (_, i) => (
+          <div key={i} aria-hidden className="absolute inset-x-0 rounded-2xl border border-rose-100 bg-white shadow-card transition-all duration-300 ease-soft"
+            style={{ top: 6 * (i + 1), bottom: -6 * (i + 1), marginInline: 8 * (i + 1), zIndex: -1 - i, opacity: 1 - 0.25 * (i + 1) }} />
+        ))}
+        <div key={top.id} role="alert" className="deck-in relative rounded-2xl border border-rose-200 bg-white p-3.5 shadow-lift">
+          <div className="flex items-start gap-3">
+            <span className="relative grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-rose-100 text-rose-600">
+              <AlarmClock className="animate-ring h-4 w-4 [animation-iteration-count:2]" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-rose-600">Callback due{count > 1 && <span className="ml-1 text-slate-400">· 1 of {count}</span>}</p>
+              <p className="truncate text-sm font-semibold text-slate-900">{top.title}</p>
+              <p className="truncate text-xs text-slate-500">{fmtDateTime(top.due_at)}{top.client_name ? ` · ${top.client_name}` : ""}</p>
+            </div>
+            <div className="-mr-1 -mt-1 flex shrink-0">
+              <button type="button" onClick={() => minimise(true)} aria-label="Minimise" title="Minimise" className="rounded-lg p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"><Minus className="h-4 w-4" /></button>
+              <button type="button" onClick={() => dismiss(top.id)} aria-label="Dismiss this one" title="Dismiss" className="rounded-lg p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"><X className="h-4 w-4" /></button>
+            </div>
+          </div>
+          <div className="mt-3 flex items-center gap-2">
+            <CallBackButton reminder={top} onPlaced={() => dismiss(top.id)} />
+            <Link href="/reminders" onClick={() => dismiss(top.id)} className="link text-xs">Open</Link>
+            {count > 1 && <button type="button" onClick={dismissAll} className="ml-auto text-xs font-medium text-slate-500 transition hover:text-slate-800">Dismiss all</button>}
+          </div>
+        </div>
+      </div>
+    </div>
   );
 }
 

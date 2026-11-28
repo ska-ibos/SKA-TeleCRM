@@ -2,6 +2,7 @@ import type { Store } from "../data/types";
 import { notFound } from "../data/types";
 import type { Call, CallSession, CallTransfer, Client, Department, Note, SessionUser, TeamMember } from "@/types";
 import { canHearRecording, canOpenCall, canSeeCall, type Scope } from "./access.service";
+import { transcriptsEnabled } from "../transcription/groq";
 
 export interface CallFilters { status?: string; direction?: string; agentId?: string; departmentId?: string; from?: string; to?: string; q?: string; limit?: number }
 
@@ -41,7 +42,13 @@ export async function listCalls(store: Store, f: CallFilters = {}, scope: Scope 
   return rows;
 }
 
-export interface Recording { id: string; call_id: string; kind: "call" | "voicemail"; duration_sec: number | null; storage_path: string | null; provider_url: string | null; created_at: string }
+export interface Recording {
+  id: string; call_id: string; kind: "call" | "voicemail"; duration_sec: number | null; storage_path: string | null; provider_url: string | null; created_at: string;
+  /** Transcript (migration 20261127000003, see docs/call-transcripts.md). */
+  transcript?: string | null; transcript_en?: string | null; transcript_language?: string | null;
+  transcript_status?: "working" | "done" | "failed" | null; transcript_error?: string | null; transcript_attempts?: number;
+  transcript_updated_at?: string | null; transcript_drive_path?: string | null;
+}
 
 /** Call page. Recordings are listed only for people allowed to hear them (never their URLs - see /api/recordings). */
 export async function getCallDetail(store: Store, id: string, opts: { scope?: Scope; user?: SessionUser } = {}) {
@@ -61,7 +68,15 @@ export async function getCallDetail(store: Store, id: string, opts: { scope?: Sc
   const recordings = hear ? await store.list<Recording>("recordings", { eq: { call_id: id }, order: { column: "created_at" } }) : [];
   return {
     call: enriched, session: session ?? null,
-    recordings: recordings.map((r) => ({ id: r.id, kind: r.kind, duration_sec: r.duration_sec, created_at: r.created_at, archived: Boolean(r.storage_path) })),
+    recordings: recordings.map((r) => ({
+      id: r.id, kind: r.kind, duration_sec: r.duration_sec, created_at: r.created_at, archived: Boolean(r.storage_path),
+      // transcripts follow the recording's access rule: only people who may hear it may read it
+      transcript: r.transcript ?? null, transcript_en: r.transcript_en ?? null, transcript_language: r.transcript_language ?? null,
+      transcript_status: r.transcript_status ?? null, transcript_error: r.transcript_error ?? null,
+      transcript_on_drive: Boolean(r.transcript_drive_path),
+    })),
+    /** Whether the server can make transcripts (GROQ_API_KEY set). */
+    transcripts: transcriptsEnabled(),
     transfers: transfers.map((t) => ({ ...t, from_name: n(t.from_member_id), to_name: n(t.to_member_id), to_extension: ext(t.to_member_id) })),
     notes: notes.map((x) => ({ ...x, author_name: n(x.author_id) })),
   };

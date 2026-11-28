@@ -11,7 +11,7 @@ import type { EnrichedCall } from "@/lib/services/call.service";
 /** `resetKey`: current filters, so changing them starts at page 1. Live polling keeps the page. */
 export function CallTable({ calls, resetKey, pageSize }: { calls: EnrichedCall[]; resetKey?: string; pageSize?: number }) {
   const pg = usePagination(calls, { resetKey, pageSize });
-  if (!calls.length) return <Empty title="No calls match" hint="Adjust filters or generate calls in the simulator." />;
+  if (!calls.length) return <Empty title="No calls match" hint="Try other filters, or clear the search." />;
   return (
     <div className="table-bleed">
       <table className="table">

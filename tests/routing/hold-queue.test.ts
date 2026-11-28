@@ -7,6 +7,7 @@ import { holdQueueSchema, routingConfigSchema } from "@/lib/validations";
 import { DEFAULT_HOLD_PROMPT, DEFAULT_ROUTING_CONFIG, type HoldQueue } from "@/lib/constants";
 import type { Call } from "@/types";
 import { MON_11AM, setup } from "../helpers";
+import { holdToneWav } from "@/lib/telephony/hold-tone";
 
 /** Hold queue + hold music (2026-11-27): nobody on the CRM desk free -> hold, ring the desk again, then voicemail. */
 type T = Awaited<ReturnType<typeof setup>>;
@@ -140,6 +141,38 @@ describe("hold music (Exotel Connect music_on_hold)", () => {
     dialAgent: async () => ({ providerRef: null }), transfer: async () => ({ providerRef: null }),
     placeOutbound: async () => ({ providerCallId: "x" }),
   };
+
+  it("TeleCRM tone (default): Exotel fetches our own WAV from APP_BASE_URL", () => {
+    expect(DEFAULT_ROUTING_CONFIG.hold_queue.music).toBe("telecrm");
+    expect(Flow.musicOnHold({ music: "telecrm", music_url: "" }, " https://abc.trycloudflare.com/ "))
+      .toEqual({ type: "custom_tone", value: "https://abc.trycloudflare.com/api/exotel/hold-tone.wav" });
+    // no public https address: Exotel's own music, never a broken link
+    expect(Flow.musicOnHold({ music: "telecrm", music_url: "" }, "http://localhost:3000")).toEqual({ type: "default_tone" });
+    expect(Flow.musicOnHold({ music: "telecrm", music_url: "" }, "")).toEqual({ type: "default_tone" });
+  });
+
+  it("the tone is an 8 kHz mono 16-bit WAV, never silent, at a calm level, and is served publicly", async () => {
+    const wav = holdToneWav();
+    expect(wav.toString("ascii", 0, 4)).toBe("RIFF");
+    expect(wav.toString("ascii", 8, 12)).toBe("WAVE");
+    expect([wav.readUInt16LE(20), wav.readUInt16LE(22), wav.readUInt32LE(24), wav.readUInt16LE(34)]).toEqual([1, 1, 8000, 16]);
+    const samples = (wav.length - 44) / 2;
+    expect(samples / 8000).toBe(16);
+    // loud enough in every second (no silent gap), never louder than 40 % of full scale
+    let peak = 0;
+    for (let s = 0; s < 16; s++) {
+      let sum = 0;
+      for (let i = 0; i < 8000; i++) { const v = wav.readInt16LE(44 + (s * 8000 + i) * 2) / 32767; sum += v * v; peak = Math.max(peak, Math.abs(v)); }
+      expect(Math.sqrt(sum / 8000)).toBeGreaterThan(0.02);
+    }
+    expect(peak).toBeLessThanOrEqual(0.41);
+    expect(holdToneWav()).toBe(wav); // built once
+    const { GET, HEAD } = await import("@/app/api/exotel/hold-tone.wav/route");
+    const res = GET();
+    expect(res.headers.get("content-type")).toBe("audio/wav");
+    expect(Buffer.from(await res.arrayBuffer()).equals(wav)).toBe(true);
+    expect(HEAD().headers.get("content-length")).toBe(String(wav.length));
+  });
 
   it("maps the setting", () => {
     expect(Flow.musicOnHold({ music: "default", music_url: "" })).toEqual({ type: "default_tone" });

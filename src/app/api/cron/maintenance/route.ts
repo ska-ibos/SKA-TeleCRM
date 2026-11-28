@@ -2,7 +2,7 @@ import { api, ok } from "@/lib/utils/response";
 import { assertCron } from "@/lib/api/cron";
 import { getStore } from "@/lib/data/store";
 import { getProvider } from "@/lib/telephony/provider.factory";
-import { archiveRecordings, closeAbandonedCalls } from "@/lib/services/recording.service";
+import { archiveRecordings, closeAbandonedCalls, transcribeRecordings } from "@/lib/services/recording.service";
 import { dispatchDueReminders } from "@/lib/services/reminder-dispatch.service";
 
 /**
@@ -17,5 +17,6 @@ export const GET = api(async (req) => {
     reminders: await run(() => dispatchDueReminders(store)),
     calls: await run(() => closeAbandonedCalls(store, getProvider())),
     recordings: await run(() => archiveRecordings(store)),
+    transcripts: await run(() => transcribeRecordings(store, { limit: 5 })),
   });
 }, { limit: 20 });

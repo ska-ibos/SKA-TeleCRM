@@ -1,8 +1,12 @@
 "use client";
+import Link from "next/link";
 import { useState } from "react";
 import { Pencil, Plus, Power, Trash2 } from "lucide-react";
 import { Avatar, Badge, Button, Card, ConfirmButton, Empty, ErrorBox, Field, Loading, Modal, Pagination, StatusDot, enter, statusTone, useToast } from "../common/ui";
 import { usePagination } from "@/hooks/usePagination";
+import { ListRow, MasterDetail, MasterList, useOpenItem } from "../common/MasterDetail";
+import { fmtDateTime } from "@/lib/utils/date";
+import type { EnrichedCall } from "@/lib/services/call.service";
 import { apiFetch, ApiError, useApi } from "@/hooks/useApi";
 import { useUser } from "../layout/UserContext";
 import { teamMemberSchema } from "@/lib/validations";
@@ -32,6 +36,7 @@ export function TeamManager() {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const admin = can("team:write");
+  const [openId, setOpen] = useOpenItem();
 
   const open = (r: Row | "new") => {
     setEdit(r); setErrors({});
@@ -87,50 +92,84 @@ export function TeamManager() {
     .filter((e) => e.status === "Active" && (!e.team_member_id || e.id === v.employee_id))
     .map((e) => ({ value: e.id, label: `${e.name}${e.auth_user_id ? "" : " (no login)"}`, hint: [e.departments.slice(0, 2).join(", "), e.email].filter(Boolean).join(" · "), keywords: `${e.email ?? ""} ${e.phone ?? ""}` }))];
 
-  return (
-    <Card title={`Team (${q.data?.length ?? 0})`} actions={admin && <Button size="sm" onClick={() => open("new")}><Plus className="h-3 w-3" />Add member</Button>}>
+  const opened = q.data?.find((m) => m.id === openId) ?? null;
+  const actions = (m: Row) => admin && (
+    <div className="flex flex-wrap gap-2">
+      <Button size="sm" variant="secondary" onClick={() => open(m)}><Pencil className="h-3 w-3" />Edit</Button>
+      <ConfirmButton size="sm" variant="ghost" aria-label={m.is_active ? `Deactivate ${m.full_name}` : `Reactivate ${m.full_name}`}
+        message={m.is_active ? `Deactivate ${m.full_name}? They will not be rung and cannot sign in. History is kept.` : `Reactivate ${m.full_name}?`}
+        onConfirm={() => setActive(m, !m.is_active)}><Power className={m.is_active ? "h-3 w-3" : "h-3 w-3 text-emerald-600"} />{m.is_active ? "Deactivate" : "Reactivate"}</ConfirmButton>
+      {m.id !== user.memberId && (
+        <ConfirmButton size="sm" variant="ghost" aria-label={"Delete " + m.full_name}
+          message={"Delete " + m.full_name + "? Only possible if they have no calls, notes or reminders - otherwise deactivate them."}
+          onConfirm={async () => { await remove(m); setOpen(null); }}><Trash2 className="h-3 w-3 text-rose-600" /><span className="text-rose-600">Delete</span></ConfirmButton>
+      )}
+    </div>
+  );
+
+  const list = (
+    <Card title={"Team (" + (q.data?.length ?? 0) + ")"} actions={admin && <Button size="sm" onClick={() => open("new")}><Plus className="h-3 w-3" />Add member</Button>}>
       {!admin && <p className="mb-4 rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-600">Only TeleCRM admins can add, edit or remove team members. SKA OS workspace admins are TeleCRM admins - ask one to sign in, or to make you an admin here.</p>}
       {q.error ? <ErrorBox message={q.error} onRetry={q.reload} /> : q.loading ? <Loading rows={6} /> : !q.data?.length ? <Empty title="No team members" /> : (
-        <div className="table-bleed">
-          <table className="table">
-            <thead><tr><th>Name</th><th>Role</th><th>Departments</th><th>Ext.</th><th>Phone</th><th>Status</th><th /></tr></thead>
-            <tbody key={`${pg.page}-${pg.pageSize}`}>{pg.rows.map((m, i) => (
-              <tr key={m.id} {...enter(i)} className={`row-enter ${m.is_active ? "" : "opacity-50"}`}>
-                <td>
-                  <div className="flex items-center gap-3">
-                    <Avatar name={m.full_name} size="sm">
-                      <StatusDot status={m.status} className="absolute -bottom-0.5 -right-0.5 rounded-full ring-2 ring-white" />
-                    </Avatar>
-                    <div className="min-w-0">
-                      <p className="whitespace-nowrap font-semibold">{m.full_name}{m.is_crm_desk && <Badge tone="indigo" className="ml-2">CRM desk</Badge>}{!m.is_active && <Badge className="ml-2">inactive</Badge>}</p>
-                      <p className="text-xs text-slate-500">{m.email ?? ""}</p>
-                    </div>
-                  </div>
-                </td>
-                <td className="whitespace-nowrap">{ROLE_LABELS[m.role]}</td>
-                <td className="min-w-48"><div className="flex flex-wrap gap-1">{m.departments.map((d) => <Badge key={d.id} tone="blue">{d.ivr_key} · {d.name}</Badge>)}</div></td>
-                <td className="font-mono text-[13px]">{m.extension ?? "—"}</td>
-                <td className="whitespace-nowrap font-mono text-[13px]">{formatPhone(m.phone)}</td>
-                <td><Badge tone={statusTone(m.status)}>{m.status}</Badge></td>
-                <td>{admin && (
-                  <div className="flex justify-end gap-1">
-                    <Button size="sm" variant="ghost" onClick={() => open(m)} aria-label={`Edit ${m.full_name}`} title="Edit"><Pencil className="h-3 w-3" /></Button>
-                    <ConfirmButton size="sm" variant="ghost" aria-label={m.is_active ? `Deactivate ${m.full_name}` : `Reactivate ${m.full_name}`} title={m.is_active ? "Deactivate" : "Reactivate"}
-                      message={m.is_active ? `Deactivate ${m.full_name}? They will not be rung and cannot sign in. History is kept.` : `Reactivate ${m.full_name}?`}
-                      onConfirm={() => setActive(m, !m.is_active)}><Power className={`h-3 w-3 ${m.is_active ? "" : "text-emerald-600"}`} /></ConfirmButton>
-                    {m.id !== user.memberId && (
-                      <ConfirmButton size="sm" variant="ghost" aria-label={`Delete ${m.full_name}`} title="Delete"
-                        message={`Delete ${m.full_name}? Only possible if they have no calls, notes or reminders - otherwise deactivate them.`}
-                        onConfirm={() => remove(m)}><Trash2 className="h-3 w-3 text-rose-600" /></ConfirmButton>
-                    )}
-                  </div>
-                )}</td>
-              </tr>))}
-            </tbody>
-          </table>
+        <>
+          <MasterList key={pg.page + "-" + pg.pageSize}>
+            {pg.rows.map((m, i) => (
+              <ListRow key={m.id} selected={openId === m.id} onSelect={() => setOpen(m.id)} style={{ "--i": i } as React.CSSProperties} className={m.is_active ? "" : "opacity-60"}>
+                <Avatar name={m.full_name} size="sm">
+                  <StatusDot status={m.status} className="absolute -bottom-0.5 -right-0.5 rounded-full ring-2 ring-white" />
+                </Avatar>
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-2">
+                    <span className="truncate font-semibold">{m.full_name}</span>
+                    {m.is_crm_desk && <Badge tone="indigo">CRM desk</Badge>}
+                    {!m.is_active && <Badge>inactive</Badge>}
+                    <Badge tone={statusTone(m.status)} className="ml-auto">{m.status}</Badge>
+                  </span>
+                  <span className="mt-0.5 flex items-center gap-2 text-xs text-slate-500">
+                    <span className="truncate">{ROLE_LABELS[m.role]}{m.departments.length > 0 && " · " + m.departments.map((d) => d.name).join(", ")}</span>
+                    {m.extension && <span className="ml-auto shrink-0 font-mono">ext {m.extension}</span>}
+                  </span>
+                </span>
+              </ListRow>
+            ))}
+          </MasterList>
           <Pagination p={pg} noun="members" />
-        </div>
+        </>
       )}
+    </Card>
+  );
+
+  const detail = opened && (
+    <div className="space-y-5">
+      <div className="flex items-center gap-4">
+        <Avatar name={opened.full_name} size="lg">
+          <StatusDot status={opened.status} className="absolute bottom-0 right-0 rounded-full ring-2 ring-white" />
+        </Avatar>
+        <div className="min-w-0">
+          <h2 className="truncate font-display text-2xl font-medium leading-tight">{opened.full_name}</h2>
+          <p className="text-sm text-slate-500">{ROLE_LABELS[opened.role]}{opened.email && " · " + opened.email}</p>
+        </div>
+      </div>
+      {actions(opened)}
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-2.5 rounded-2xl border border-slate-100 bg-slate-50/60 p-4 text-sm">
+        <dt className="text-slate-500">Availability</dt><dd><Badge tone={statusTone(opened.status)}>{opened.status}</Badge></dd>
+        <dt className="text-slate-500">Mobile</dt><dd className="font-mono text-[13px]">{opened.phone ? formatPhone(opened.phone) : <span className="font-sans text-amber-700">Not set: calls cannot be put through</span>}</dd>
+        <dt className="text-slate-500">Extension</dt><dd className="font-mono text-[13px]">{opened.extension ?? "—"}</dd>
+        <dt className="text-slate-500">CRM desk</dt><dd>{opened.is_crm_desk ? "Yes, rung as the fallback" : "No"}</dd>
+        <dt className="text-slate-500">Account</dt><dd>{opened.is_active ? (opened.employee_id ? "Active, linked to SKA OS" : "Active, not linked (cannot sign in)") : "Deactivated"}</dd>
+        <dt className="text-slate-500">Departments</dt>
+        <dd><div className="flex flex-wrap gap-1">{opened.departments.length ? opened.departments.map((d) => <Badge key={d.id} tone="blue">{d.ivr_key} · {d.name}</Badge>) : "—"}</div></dd>
+      </dl>
+      <MemberCalls key={opened.id} memberId={opened.id} />
+    </div>
+  );
+
+  return (
+    <>
+      <MasterDetail open={!!openId} onClose={() => setOpen(null)} list={list}
+        title={opened?.full_name ?? (q.loading ? "Loading…" : "Member not found")}
+        placeholder="Pick a team member to see their details and recent calls"
+        detail={detail || (!q.loading && <Empty title="Member not found" hint="They may have been removed." />)} />
       <Modal open={edit !== null} onClose={() => setEdit(null)} title={edit === "new" ? "Add team member" : "Edit team member"}
         footer={<><Button variant="secondary" onClick={() => setEdit(null)}>Cancel</Button><Button loading={busy} onClick={save}>Save</Button></>}>
         <div className="grid gap-4 sm:grid-cols-2">
@@ -162,6 +201,28 @@ export function TeamManager() {
           </div>
         </div>
       </Modal>
-    </Card>
+    </>
+  );
+}
+
+/** The member's latest calls (each links to the call). */
+function MemberCalls({ memberId }: { memberId: string }) {
+  const calls = useApi<EnrichedCall[]>("/api/calls?agent=" + encodeURIComponent(memberId) + "&limit=8");
+  return (
+    <section>
+      <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Recent calls</p>
+      {calls.error ? <ErrorBox message={calls.error} onRetry={calls.reload} /> : calls.loading ? <Loading rows={3} /> : !calls.data?.length ? <p className="text-sm text-slate-500">No calls yet.</p> : (
+        <ul className="divide-y divide-slate-100 rounded-2xl border border-slate-100">
+          {calls.data.map((c) => (
+            <li key={c.id}>
+              <Link href={"/calls/" + c.id} className="flex items-center gap-3 px-3 py-2 text-sm transition hover:bg-slate-50">
+                <span className="min-w-0 flex-1 truncate"><b className="font-semibold">{c.client_name ?? "Unknown"}</b> <span className="text-slate-500">· {fmtDateTime(c.started_at)}</span></span>
+                <Badge tone={statusTone(c.status)}>{c.status.replace("_", " ")}</Badge>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }

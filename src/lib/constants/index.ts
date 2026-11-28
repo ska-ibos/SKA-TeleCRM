@@ -48,6 +48,27 @@ export const DEFAULT_REDIRECTING_PROMPT = "{name} abhi uplabdh nahi hain, isliye
  * 2026-11-27). Empty = not spoken; the caller only hears the hold music.
  */
 export const DEFAULT_HOLD_PROMPT = "Hamari team ke sabhi sadasya abhi doosri call par hain. Kripya line par bane rahiye, agle uplabdh sadasya se aapko joda jayega.";
+/**
+ * After hours. {days}, {opens} and {closes} are filled in from Settings -> Office hours each time
+ * it is spoken (2026-11-27), so changing the hours changes the message.
+ */
+export const DEFAULT_AFTER_HOURS_PROMPT = "Single Key Advisory ko call karne ke liye dhanyavaad. Hamara office {days}, {opens} se {closes} tak khula rehta hai. Hum agle working din aapko call karenge.";
+/**
+ * After-hours messages saved before 2026-11-27 with the hours typed in. A saved message that is
+ * exactly one of these is read as today's default, so it follows the office hours from now on.
+ * A message an admin wrote differently is never changed.
+ */
+export const OLD_AFTER_HOURS_PROMPTS: Record<"hi" | "en", string[]> = {
+  hi: ["Single Key Advisory ko call karne ke liye dhanyavaad. Hamara office Somvaar se Shanivaar, subah 10 se shaam 7 baje tak khula rehta hai. Beep ke baad apna sandesh chhodiye, hum aapko call karenge."],
+  en: ["Thank you for calling Single Key Advisory. Our office is open Monday to Saturday, 10 AM to 7 PM. We will call you back on the next working day."],
+};
+/** Swap a saved fixed-hours default for the placeholder version (see OLD_AFTER_HOURS_PROMPTS). */
+export function upgradePrompts<P extends Partial<Prompts>>(p: P): P {
+  const out = { ...p };
+  if (out.after_hours && OLD_AFTER_HOURS_PROMPTS.hi.includes(out.after_hours.trim())) out.after_hours = DEFAULT_AFTER_HOURS_PROMPT;
+  if (out.after_hours_en && OLD_AFTER_HOURS_PROMPTS.en.includes(out.after_hours_en.trim())) out.after_hours_en = DEFAULT_ENGLISH_PROMPTS.after_hours;
+  return out;
+}
 /** Spoken first when the caller is a recognised client. {name} = client name. Empty = skipped. */
 export const DEFAULT_KNOWN_CALLER_PROMPT = "Namaste {name} ji!";
 /** Legal notice that the call is recorded (Exotel records live calls). Empty = not spoken. */
@@ -67,16 +88,17 @@ export const DEFAULT_ENGLISH_PROMPTS: PromptSet = {
   redirecting: "{name} is not available right now, so your call is being redirected to our team. Please stay on the line.",
   hold: "All our team members are on other calls right now. Please stay on the line, and we will connect you to the next available person.",
   voicemail: "Our team is busy right now. We will call you back shortly.",
-  after_hours: "Thank you for calling Single Key Advisory. Our office is open Monday to Saturday, 10 AM to 7 PM. We will call you back on the next working day.",
+  after_hours: "Thank you for calling Single Key Advisory. Our office is open {days}, {opens} to {closes}. We will call you back on the next working day.",
 };
 
 export type DeptMissBehavior = "crm" | "ring_department_group";
 
 /**
  * What the caller hears while a phone rings (Exotel Connect `music_on_hold`):
- * "default" = Exotel's hold music, "ringtone" = the normal ringing tone, "custom" = music_url.
+ * "telecrm" = TeleCRM's own soft chime tone (default, 2026-11-27), "default" = Exotel's hold
+ * music, "ringtone" = the normal ringing tone, "custom" = music_url.
  */
-export type HoldMusic = "default" | "ringtone" | "custom";
+export type HoldMusic = "telecrm" | "default" | "ringtone" | "custom";
 export interface HoldQueue {
   /** Nobody on the CRM desk is free: keep the caller on hold and ring the desk again, instead of voicemail. */
   enabled: boolean;
@@ -98,13 +120,13 @@ export const DEFAULT_ROUTING_CONFIG = {
   /** How many people ring at once for the CRM desk / a department group. 1 = one after another (Exotel parallel ringing is a paid add-on). */
   parallel_ring_max: 1,
   /** Hold queue + hold music (2026-11-27). */
-  hold_queue: { enabled: true, max_wait_sec: 120, music: "default", music_url: "" } as HoldQueue,
+  hold_queue: { enabled: true, max_wait_sec: 120, music: "telecrm", music_url: "" } as HoldQueue,
   prompts: {
     greeting:
       "Single Key Advisory mein aapka swagat hai. Jis team member se baat karni ho, unka extension pata ho toh extension ke baad hash dabaiye. Hamari CRM team ke liye 1 dabaiye. Missed call ke liye 2. FA 360 ke liye 3. Internal Audit ke liye 4. MIS ke liye 5. GST ke liye 6. Income Tax ke liye 7. Accounting ke liye 8. ROC ke liye 9.",
     reprompt: "Maaf kijiye, humein sahi input nahi mila. Kripya dobara koshish karein.",
     after_hours:
-      "Single Key Advisory ko call karne ke liye dhanyavaad. Hamara office Somvaar se Shanivaar, subah 10 se shaam 7 baje tak khula rehta hai. Beep ke baad apna sandesh chhodiye, hum aapko call karenge.",
+      DEFAULT_AFTER_HOURS_PROMPT,
     voicemail: "Abhi hamari team vyast hai. Beep ke baad apna sandesh chhodiye, hum aapko jald hi call karenge.",
     connecting: DEFAULT_CONNECTING_PROMPT,
     redirecting: DEFAULT_REDIRECTING_PROMPT,
@@ -145,7 +167,6 @@ export const PERMISSIONS = {
   "reports:read": ["admin", "manager", "crm_desk"],
   "calls:transfer": ["admin", "crm_desk", "manager", "agent"],
   "calls:outbound": ["admin", "crm_desk", "manager", "agent"],
-  "simulator:use": ["admin", "crm_desk", "manager", "agent"],
   "tags:write": ["admin", "crm_desk", "manager"],
 } as const;
 export type Permission = keyof typeof PERMISSIONS;

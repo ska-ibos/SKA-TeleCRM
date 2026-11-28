@@ -8,7 +8,7 @@ import { Ext } from "../common/Ext";
 import type { EnrichedCall } from "@/lib/services/call.service";
 
 export function RecentCalls({ calls }: { calls: EnrichedCall[] }) {
-  if (!calls.length) return <Empty title="No calls yet" hint="Try the Call Simulator to generate some traffic." />;
+  if (!calls.length) return <Empty title="No calls yet today" hint="Calls show up here as soon as they come in or go out." />;
   return (
     <ul className="stagger -mx-2">
       {calls.slice(0, 8).map((c) => (
