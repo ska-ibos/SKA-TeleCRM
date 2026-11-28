@@ -10,6 +10,7 @@ import { RecentCalls } from "@/components/dashboard/RecentCalls";
 import { AgentStatus } from "@/components/dashboard/AgentStatus";
 import { CallsByHour } from "@/components/dashboard/CallsByHour";
 import { IncomingQueuePanel } from "@/components/dashboard/IncomingQueuePanel";
+import { OngoingCallPanel } from "@/components/dashboard/OngoingCallPanel";
 import { useUser } from "@/components/layout/UserContext";
 import { dueIn, fmtDuration } from "@/lib/utils/date";
 import type { EnrichedCall } from "@/lib/services/call.service";
@@ -80,6 +81,8 @@ export default function DashboardPage() {
           </div>
         </div>
       </section>
+
+      <OngoingCallPanel />
 
       <div className="stagger grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard label="Calls today" value={c.length} hint={`${c.filter((x) => x.direction === "inbound").length} inbound · ${c.filter((x) => x.direction === "outbound").length} outbound`} icon={PhoneCall} href="/calls" />

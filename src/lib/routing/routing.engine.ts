@@ -1,4 +1,5 @@
 import type { Store } from "../data/types";
+import { canCallbackTransfer, currentAgentId } from "./transfer-rules";
 import { AppError, badRequest, conflict, isConflict, isStaleWrite, notFound } from "../data/types";
 import type { Call, CallSession, CallTransfer, Department, DialResult, RouteStep, SessionState, TeamMember } from "@/types";
 import type { TelephonyProvider } from "../telephony/provider.interface";
@@ -533,14 +534,15 @@ export async function callbackTransfer(
 ) {
   const call = await ctx.store.get<Call>("calls", p.callId);
   if (!call) throw notFound("Call");
-  if (!call.answered_at) throw badRequest("Only a call that someone answered can be transferred");
+  // a live Exotel call has no answered_at until it ends, so "put through and not ended" counts too
+  if (!canCallbackTransfer(call)) throw badRequest("Only a call that is with an agent, or was answered, can be transferred");
   const to = await agentOf(ctx, p.toMemberId);
   if (!to || !to.is_active) throw notFound("Target agent");
-  if (to.id === call.answered_agent_id) throw conflict(`The call is already with ${to.full_name}`);
+  if (to.id === currentAgentId(call)) throw conflict(`The call is already with ${to.full_name}`);
   if (to.status !== "available") throw badRequest(`${to.full_name} is ${to.status} right now. Choose someone who is available.`, { to_member_id: `${to.full_name} is ${to.status}` });
   if (unreachable(ctx, to)) throw badRequest(`Add a mobile number for ${to.full_name} under Team first: Exotel rings them before the client`, { to_member_id: "No mobile number on the Team page" });
   const clientNumber = call.direction === "inbound" ? call.from_number : call.to_number;
-  const from = await agentOf(ctx, p.fromMemberId ?? call.answered_agent_id);
+  const from = await agentOf(ctx, p.fromMemberId ?? currentAgentId(call));
   // one transfer in flight per call (unique index): a second click gets a clear 409
   const transfer = await ctx.store.insert<CallTransfer>("call_transfers", {
     call_id: call.id, from_member_id: from?.id ?? null, to_member_id: to.id, department_id: p.departmentId ?? call.department_id, status: "initiated",

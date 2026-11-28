@@ -62,7 +62,7 @@ describe("call-back transfer", () => {
   it("refuses unanswered calls, busy or same colleagues, and a second transfer while one is ringing", async () => {
     const t = await setup();
     const s = await E.startInbound(t.ctx(MON_11AM), { from: t.phone });
-    await expect(E.callbackTransfer(t.ctx(MON_11AM), { callId: s.callId, fromMemberId: null, toMemberId: t.member("Hiren").id })).rejects.toThrow(/Only a call that someone answered/);
+    await expect(E.callbackTransfer(t.ctx(MON_11AM), { callId: s.callId, fromMemberId: null, toMemberId: t.member("Hiren").id })).rejects.toThrow(/Only a call that is with an agent, or was answered/); // still in the menu: nobody to transfer from
 
     const callId = await answeredCall(t);
     await expect(E.callbackTransfer(t.ctx(MON_11AM), { callId, fromMemberId: null, toMemberId: t.member("Jinofer").id })).rejects.toThrow(/already with Jinofer/);

@@ -80,6 +80,7 @@ export function IncomingCallScreen() {
         <div className="flex gap-3 border-t border-slate-100 pt-3 text-sm">
           {c.client_id && <Link className="link" href={`/clients/${c.client_id}`}>Open client</Link>}
           <Link className="link" href={`/calls/${c.id}`}>Call details</Link>
+          <Link className="link font-semibold" href="/dashboard#on-call">Transfer</Link>
         </div>
       </div>
     </div>

@@ -1,0 +1,113 @@
+"use client";
+import { useEffect, useState } from "react";
+import { ArrowRightLeft } from "lucide-react";
+import { Button, Card, Field, useToast } from "../common/ui";
+import { apiFetch, newKey, useApi } from "@/hooks/useApi";
+import { Select, type Option } from "../common/form";
+import { agentChoices, deptChoices, membersOf, pickAgent, pickDept } from "@/lib/utils/agent-dept";
+import { canCallbackTransfer, currentAgentId, isOngoing } from "@/lib/routing/transfer-rules";
+import type { getCallDetail } from "@/lib/services/call.service";
+import type { Department, DialResult, TeamMember } from "@/types";
+
+type MemberRow = TeamMember & { departments?: { id: string; name: string; ivr_key: number }[] };
+type Detail = Awaited<ReturnType<typeof getCallDetail>>;
+
+const RESULTS: Option[] = [{ value: "answered", label: "Answered" }, { value: "busy", label: "Busy" }, { value: "no_answer", label: "No answer" }];
+/** "callback": TeleCRM rings the colleague, then the client. "record": the agent already transferred on the handset. */
+type Mode = "callback" | "record";
+
+/**
+ * Transfer a call (call page and the dashboard's "On a call now" panel). Shown while the call
+ * is with an agent, even before Exotel reports it answered (see lib/routing/transfer-rules.ts),
+ * and for any answered call afterwards. Renders nothing when the call cannot be transferred.
+ */
+export function TransferBox({ d, reload, title = true }: { d: Detail; reload: () => void; title?: boolean }) {
+  const toast = useToast();
+  const c = d.call;
+  const team = useApi<MemberRow[]>("/api/team");
+  const depts = useApi<Department[]>("/api/departments");
+  const [to, setTo] = useState(""), [dept, setDept] = useState(c.department_id ?? ""), [result, setResult] = useState<DialResult>("answered");
+  const [busy, setBusy] = useState(false);
+  const [toErr, setToErr] = useState("");
+  // recording a handset transfer needs the IVR session in "connected"; call-back works for any transferable call
+  const connected = d.session?.state === "connected";
+  const [mode, setMode] = useState<Mode>("callback");
+  const effMode: Mode = connected ? mode : "callback";
+  const live = isOngoing(c);
+  const withAgent = currentAgentId(c);
+  const toName = (team.data ?? []).find((m) => m.id === to)?.full_name;
+  const inFlight = d.transfers.some((t) => t.status === "initiated");
+  // follow a call-back until the colleague reaches the client (or not)
+  useEffect(() => { if (!inFlight) return; const t = setInterval(reload, 5000); return () => clearInterval(t); }, [inFlight, reload]);
+  // agent and department pickers narrow each other (see lib/utils/agent-dept.ts)
+  const available = (team.data ?? []).filter((m) => m.is_active && m.id !== withAgent);
+  const deptList = (depts.data ?? []).filter((x) => x.kind === "department");
+  const agents: Option[] = agentChoices(available, dept).map((m) => ({ value: m.id, label: m.full_name, hint: [m.status, m.departments?.map((x) => x.name).join(", ")].filter(Boolean).join(" · ") }));
+  const deptOpts: Option[] = [{ value: "", label: "— none —" }, ...deptChoices(available, deptList, to).map((x) => ({ value: x.id, label: `${x.ivr_key} · ${x.name}` }))];
+  const chooseAgent = (a: string) => { const r = pickAgent(available, deptList, a, dept); setTo(r.agent); setDept(r.dept); setToErr(""); };
+  const chooseDept = (v: string) => { const r = pickDept(available, v, to); setTo(r.agent); setDept(r.dept); if (r.agent) setToErr(""); };
+  const deptName = deptList.find((x) => x.id === dept)?.name;
+  const narrowedAgents = !!dept && membersOf(dept, available).length > 0;
+  const narrowedDepts = !!to && deptOpts.length - 1 < deptList.length;
+
+  if (!canCallbackTransfer(c)) return null;
+
+  async function transfer() {
+    if (!to) return setToErr("Choose an agent to transfer to");
+    setBusy(true);
+    try {
+      if (effMode === "callback") {
+        await apiFetch("/api/call/transfer/callback", {
+          body: { call_id: c.id, to_member_id: to, department_id: dept || null, ...(c.is_simulated && { result }), idempotencyKey: newKey() },
+        });
+        toast.success(live ? `Ringing ${toName ?? "your colleague"} now. Tell the caller and hang up.` : `Ringing ${toName ?? "your colleague"} now, then the client`);
+      } else {
+        const r = await apiFetch<{ transfer: { status: string } }>("/api/call/transfer", {
+          body: { call_id: c.id, to_member_id: to, department_id: dept || null, result, idempotencyKey: newKey() },
+        });
+        toast.success(`Transfer ${r.transfer.status}`);
+      }
+      reload();
+    } catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
+  }
+
+  const who = toName ?? "your colleague";
+  const body = (
+    <>
+      {connected && (
+        <div className="mb-3 flex flex-wrap gap-2" role="radiogroup" aria-label="How to transfer">
+          {([["callback", "Call back from colleague"], ["record", "I already transferred on my phone"]] as const).map(([m, label]) => (
+            <button key={m} type="button" role="radio" aria-checked={mode === m} onClick={() => setMode(m)}
+              className={`rounded-lg px-3 py-2 text-xs font-semibold transition ${mode === m ? "bg-brand-600 text-white shadow-sm" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`}>{label}</button>
+          ))}
+        </div>
+      )}
+      {effMode === "callback" && (live ? (
+        <ol className="mb-3 list-decimal space-y-1 rounded-xl bg-brand-50/70 py-2.5 pl-8 pr-3.5 text-sm text-brand-900">
+          <li>Pick the colleague and click <b>Call back from {who}</b>: their mobile rings now.</li>
+          <li>Tell the caller <b>“{toName ?? "my colleague"} will call you right back”</b> and hang up.</li>
+          <li>When {who} picks up, TeleCRM calls the client and connects them. The transfer is recorded by itself.</li>
+        </ol>
+      ) : (
+        <p className="mb-3 rounded-xl bg-brand-50/70 px-3.5 py-2.5 text-sm text-brand-900">
+          TeleCRM rings {who}’s mobile, and when they pick up, calls the client and connects them. The transfer is recorded by itself.
+        </p>
+      ))}
+      <div className="grid gap-3 @lg:grid-cols-2 @3xl:grid-cols-3">
+        <Field label="To agent" error={toErr} required hint={narrowedAgents ? `Showing ${deptName} members — clear the department to see everyone` : effMode === "callback" ? "Must be Available with a mobile number" : undefined}><Select value={to} onChange={chooseAgent} options={[{ value: "", label: "— choose —" }, ...agents]} placeholder="— choose —" invalid={!!toErr} aria-label="To agent" searchPlaceholder="Search team…" /></Field>
+        <Field label="Department" hint={narrowedDepts ? "Showing this agent's departments only" : "Answered transfer to a member seeds sticky"}><Select value={dept} onChange={chooseDept} options={deptOpts} aria-label="Department" /></Field>
+        {(effMode === "record" || c.is_simulated) && (
+          <Field label={c.is_simulated ? (effMode === "callback" ? "Simulated: did the client answer?" : "Simulated result") : "Did they take the call?"} hint={c.is_simulated ? undefined : "Transfer on your phone first, then record the outcome"}><Select value={result} onChange={(r) => setResult(r as DialResult)} options={RESULTS} aria-label="Transfer result" /></Field>
+        )}
+      </div>
+      <Button className="mt-3" loading={busy} disabled={inFlight} onClick={transfer}>
+        <ArrowRightLeft className="h-4 w-4" />{inFlight ? "Call-back in progress…" : effMode === "callback" ? `Call back from ${toName ?? "colleague"}` : "Record transfer"}
+      </Button>
+    </>
+  );
+  return (
+    <div id="transfer" className="@container scroll-mt-24">
+      {title ? <Card title={<span className="flex items-center gap-2"><ArrowRightLeft className="h-4 w-4" />Transfer call</span>}>{body}</Card> : body}
+    </div>
+  );
+}

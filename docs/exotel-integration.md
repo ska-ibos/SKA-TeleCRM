@@ -127,19 +127,24 @@ Exotel's message, and the agent sees the reason.
 
 ## 4. Transfers
 
-Exotel has no transfer API on the PSTN plan, so a live call cannot jump to another phone. There are two ways to hand a call over. Both are on the call page under **Transfer call**; the dashboard's live calls show **Transfer →** on answered calls and open it.
+Exotel has no transfer API on the PSTN plan, so a live call cannot jump to another phone. There are two ways to hand a call over. Both are under **Transfer call** on the call page, and in the dashboard's **On a call now** panel.
+
+**During the call (2026-11-28).** Exotel tells TeleCRM nothing between putting the call through to the agent (`flow/connect`) and the end of the call (`flow/end`). So while the agent is talking, the call still reads *connecting* and has no answer time; until 2026-11-28 the transfer box only appeared after the call ended. Now a call that is put through to an agent and has not ended counts as **ongoing** and can be transferred (`src/lib/routing/transfer-rules.ts`):
+- **Dashboard → On a call now** (`OngoingCallPanel`): appears at the top of the dashboard while the signed-in agent has a call. It shows the caller, a running timer, a note box and the transfer controls. If the agent has more than one call, chips switch between them.
+- The live-calls list shows **Transfer →** on every ongoing call, and the incoming-call pop-up has a **Transfer** link to the panel.
+- If the colleague reaches the client before Exotel reports the end of the first call, the end still names the first agent as the one who answered. `keepCallbackTransfer` in `exotel.flow.ts` then puts the call back with the colleague, so their sticky agent is seeded. Tests: `tests/integration/live-transfer.test.ts`.
 
 **A. Call back from colleague (default, 2026-11-27).**
-1. The agent picks the colleague (and department), tells the caller "<colleague> will call you right back", and hangs up.
+1. The agent picks the colleague (and department) and clicks **Call back from <colleague>** (during the call or just after), tells the caller "<colleague> will call you right back", and hangs up.
 2. TeleCRM places a click-to-call: Exotel rings the **colleague's mobile first**, then the **client**. It is the same mechanism as *Call now* on reminders. API: `POST /api/call/transfer/callback`, engine `callbackTransfer`.
 3. When the client answers (Exotel's `answered` status callback), the transfer becomes **answered** by itself. The original call now belongs to the colleague, keeping its original answer time, which seeds the colleague's sticky agent for the department. If the colleague or the client doesn't pick up, the transfer closes as no answer or busy, and the trail says "call the client back yourself".
 4. The call page refreshes every 5 s while the call-back rings, and shows a link to the call-back call.
 
 Rules:
 - The colleague must be **Available** and have a **mobile number** on the Team page.
-- The call must have been answered. It may already have ended, and it may be an outbound call.
+- The call must be with an agent now, or have been answered. It may already have ended, and it may be an outbound call. A call still in the menu, or one nobody answered, cannot be transferred.
 - Only one transfer per call can be in progress at a time.
-- Only the agent on the call, the CRM desk, a manager or an admin can do it.
+- Only the agent on the call (or being rung for it), the CRM desk, a manager or an admin can do it.
 - On the trial account both mobiles must be verified in Exotel.
 - `tc_call_transfers.callback_call_id` links the transfer to the call-back (migration `20261127000002_telecrm_callback_transfer`).
 

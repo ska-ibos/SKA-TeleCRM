@@ -5,6 +5,7 @@ import { callbackTransfer } from "@/lib/routing/routing.engine";
 import { withIdempotency } from "@/lib/services/idempotency.service";
 import { audit } from "@/lib/services/audit.service";
 import { badRequest, forbidden, notFound } from "@/lib/data/types";
+import { currentAgentId } from "@/lib/routing/transfer-rules";
 import type { Call } from "@/types";
 
 const STAFF = ["admin", "crm_desk", "manager"];
@@ -20,7 +21,7 @@ export const POST = api(async (req) => {
   const input = callbackTransferSchema.parse(await readJson(req));
   const call = await store.get<Call>("calls", input.call_id);
   if (!call) throw notFound("Call");
-  if (!STAFF.includes(user.role) && call.answered_agent_id !== user.memberId) {
+  if (!STAFF.includes(user.role) && currentAgentId(call) !== user.memberId) {
     throw forbidden("Only the agent on this call, the CRM desk, a manager or an admin can transfer it");
   }
   if (!call.is_simulated && input.result) throw badRequest("A result can only be chosen for simulated calls", { result: "Not for live calls" });

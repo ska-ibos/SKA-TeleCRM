@@ -1,26 +1,18 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import { ArrowRightLeft } from "lucide-react";
-import { Avatar, Badge, Button, Card, Field, Trail, statusTone, useToast } from "../common/ui";
-import { apiFetch, newKey, useApi } from "@/hooks/useApi";
+import { useState } from "react";
+import { Avatar, Badge, Button, Card, Trail, statusTone, useToast } from "../common/ui";
+import { apiFetch } from "@/hooks/useApi";
 import { formatPhone } from "@/lib/utils/phone";
 import { fmtDateTime, fmtDuration } from "@/lib/utils/date";
 import { Ext } from "../common/Ext";
 import type { getCallDetail } from "@/lib/services/call.service";
-import type { Department, DialResult, TeamMember } from "@/types";
-import { CharCount, Select, type Option } from "../common/form";
-import { agentChoices, deptChoices, membersOf, pickAgent, pickDept } from "@/lib/utils/agent-dept";
+import { CharCount } from "../common/form";
 import { CallerContext } from "./CallerContext";
 import { LinkClient } from "./LinkClient";
 import { RecordingTranscript } from "./RecordingTranscript";
 import { useUser } from "../layout/UserContext";
-
-type MemberRow = TeamMember & { departments?: { id: string; name: string; ivr_key: number }[] };
-
-const RESULTS: Option[] = [{ value: "answered", label: "Answered" }, { value: "busy", label: "Busy" }, { value: "no_answer", label: "No answer" }];
-/** "callback": TeleCRM rings the colleague, then the client. "record": the agent already transferred on the handset. */
-type Mode = "callback" | "record";
+import { TransferBox } from "./TransferBox";
 
 type Detail = Awaited<ReturnType<typeof getCallDetail>>;
 
@@ -28,49 +20,7 @@ export function CallDetails({ d, reload }: { d: Detail; reload: () => void }) {
   const toast = useToast();
   const { can } = useUser();
   const c = d.call;
-  const team = useApi<MemberRow[]>("/api/team");
-  const depts = useApi<Department[]>("/api/departments");
-  const [to, setTo] = useState(""), [dept, setDept] = useState(c.department_id ?? ""), [result, setResult] = useState<DialResult>("answered");
-  const [note, setNote] = useState(""), [busy, setBusy] = useState(false);
-  const connected = d.session?.state === "connected";
-  // call-back works for any answered call (also outbound, or just after hanging up); recording a handset transfer needs the live IVR session
-  const canTransfer = !!c.answered_at && c.status !== "failed";
-  const [mode, setMode] = useState<Mode>("callback");
-  const effMode: Mode = connected ? mode : "callback";
-  const toName = (team.data ?? []).find((m) => m.id === to)?.full_name;
-  const inFlight = d.transfers.some((t) => t.status === "initiated");
-  // follow a call-back until the colleague reaches the client (or not)
-  useEffect(() => { if (!inFlight) return; const t = setInterval(reload, 5000); return () => clearInterval(t); }, [inFlight, reload]);
-  const [toErr, setToErr] = useState("");
-  // agent and department pickers narrow each other (see lib/utils/agent-dept.ts)
-  const available = (team.data ?? []).filter((m) => m.is_active && m.id !== c.answered_agent_id);
-  const deptList = (depts.data ?? []).filter((x) => x.kind === "department");
-  const agents: Option[] = agentChoices(available, dept).map((m) => ({ value: m.id, label: m.full_name, hint: [m.status, m.departments?.map((d) => d.name).join(", ")].filter(Boolean).join(" · ") }));
-  const deptOpts: Option[] = [{ value: "", label: "— none —" }, ...deptChoices(available, deptList, to).map((x) => ({ value: x.id, label: `${x.ivr_key} · ${x.name}` }))];
-  const chooseAgent = (a: string) => { const r = pickAgent(available, deptList, a, dept); setTo(r.agent); setDept(r.dept); setToErr(""); };
-  const chooseDept = (d: string) => { const r = pickDept(available, d, to); setTo(r.agent); setDept(r.dept); if (r.agent) setToErr(""); };
-  const deptName = deptList.find((x) => x.id === dept)?.name;
-  const narrowedAgents = !!dept && membersOf(dept, available).length > 0;
-  const narrowedDepts = !!to && deptOpts.length - 1 < deptList.length;
-
-  async function transfer() {
-    if (!to) return setToErr("Choose an agent to transfer to");
-    setBusy(true);
-    try {
-      if (effMode === "callback") {
-        await apiFetch("/api/call/transfer/callback", {
-          body: { call_id: c.id, to_member_id: to, department_id: dept || null, ...(c.is_simulated && { result }), idempotencyKey: newKey() },
-        });
-        toast.success(`Ringing ${toName ?? "your colleague"} now, then the client`);
-      } else {
-        const r = await apiFetch<{ transfer: { status: string } }>("/api/call/transfer", {
-          body: { call_id: c.id, to_member_id: to, department_id: dept || null, result, idempotencyKey: newKey() },
-        });
-        toast.success(`Transfer ${r.transfer.status}`);
-      }
-      reload();
-    } catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
-  }
+  const [note, setNote] = useState("");
   async function addNote() {
     if (!note.trim()) return toast.error("Write the note first");
     try { await apiFetch("/api/notes", { body: { client_id: c.client_id ?? null, call_id: c.id, body: note.trim() } }); setNote(""); toast.success("Note saved"); reload(); }
@@ -121,33 +71,7 @@ export function CallDetails({ d, reload }: { d: Detail; reload: () => void }) {
           <Trail items={d.session?.context.trail ?? []} />
         </Card>
 
-        {canTransfer && (
-          <div id="transfer" className="scroll-mt-24"><Card title={<span className="flex items-center gap-2"><ArrowRightLeft className="h-4 w-4" />Transfer call</span>}>
-            {connected && (
-              <div className="mb-3 flex flex-wrap gap-2" role="radiogroup" aria-label="How to transfer">
-                {([["callback", "Call back from colleague"], ["record", "I already transferred on my phone"]] as const).map(([m, label]) => (
-                  <button key={m} type="button" role="radio" aria-checked={mode === m} onClick={() => setMode(m)}
-                    className={`rounded-lg px-3 py-2 text-xs font-semibold transition ${mode === m ? "bg-brand-600 text-white shadow-sm" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`}>{label}</button>
-                ))}
-              </div>
-            )}
-            {effMode === "callback" && (
-              <p className="mb-3 rounded-xl bg-brand-50/70 px-3.5 py-2.5 text-sm text-brand-900">
-                Tell the caller <b>“{toName ?? "my colleague"} will call you right back”</b> and hang up. TeleCRM then rings {toName ?? "your colleague"}’s mobile, and when they pick up, calls the client and connects them. The transfer is recorded by itself.
-              </p>
-            )}
-            <div className="grid gap-3 sm:grid-cols-3">
-              <Field label="To agent" error={toErr} required hint={narrowedAgents ? `Showing ${deptName} members — clear the department to see everyone` : effMode === "callback" ? "Must be Available with a mobile number" : undefined}><Select value={to} onChange={chooseAgent} options={[{ value: "", label: "— choose —" }, ...agents]} placeholder="— choose —" invalid={!!toErr} aria-label="To agent" searchPlaceholder="Search team…" /></Field>
-              <Field label="Department" hint={narrowedDepts ? "Showing this agent's departments only" : "Answered transfer to a member seeds sticky"}><Select value={dept} onChange={chooseDept} options={deptOpts} aria-label="Department" /></Field>
-              {(effMode === "record" || c.is_simulated) && (
-                <Field label={c.is_simulated ? (effMode === "callback" ? "Simulated: did the client answer?" : "Simulated result") : "Did they take the call?"} hint={c.is_simulated ? undefined : "Transfer on your phone first, then record the outcome"}><Select value={result} onChange={(r) => setResult(r as DialResult)} options={RESULTS} aria-label="Transfer result" /></Field>
-              )}
-            </div>
-            <Button className="mt-3" loading={busy} disabled={inFlight} onClick={transfer}>
-              {inFlight ? "Call-back in progress…" : effMode === "callback" ? `Call back from ${toName ?? "colleague"}` : "Record transfer"}
-            </Button>
-          </Card></div>
-        )}
+        <TransferBox d={d} reload={reload} />
 
         {d.transfers.length > 0 && (
           <Card title="Transfers">

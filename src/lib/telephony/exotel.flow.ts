@@ -1,4 +1,4 @@
-import type { Call, CallSession, Client, DialResult, RouteStep, TeamMember } from "@/types";
+import type { Call, CallSession, CallTransfer, Client, DialResult, RouteStep, TeamMember } from "@/types";
 import { AppError, isConflict } from "../data/types";
 import { normalizePhone } from "../utils/phone";
 import { loadRoutingConfig } from "../routing/department.service";
@@ -278,10 +278,22 @@ export async function end(ctx: EngineCtx, p: ExotelParams): Promise<{ select: Se
     const whom = normalizePhone(p.DialWhomNumber);
     const answeredBy = whom ? (await currentGroup(ctx, call.id)).find((m) => m.phone === whom)?.id ?? null : null;
     await transition(ctx, call.id, () => Engine.handleDialResult({ ...ctx, now: answeredAt }, call.id, "answered", { answeredBy }));
+    await keepCallbackTransfer(ctx, call.id);
   }
   const step = await transition(ctx, call.id, () => Engine.hangup(ctx, call.id));
   await saveRecording(ctx, call.id, p.RecordingUrl, "call");
   return { select: "ended", step };
+}
+
+/**
+ * A "Call back from colleague" transfer can reach the client while the original call is still
+ * open (Exotel only reports the call at its end). The end then reports the first agent as the
+ * one who answered; put the call back with the colleague, which is what seeds their sticky agent.
+ */
+async function keepCallbackTransfer(ctx: EngineCtx, callId: string) {
+  const [moved] = await ctx.store.list<CallTransfer>("call_transfers", { eq: { call_id: callId, status: "answered" }, order: { column: "created_at", ascending: false }, limit: 1 });
+  if (!moved?.callback_call_id) return;
+  await ctx.store.update<Call>("calls", callId, { answered_agent_id: moved.to_member_id, routed_agent_id: moved.to_member_id, ...(moved.department_id && { department_id: moved.department_id }) });
 }
 
 /** Passthru after the Voicemail applet: callback reminder + the recording link. */

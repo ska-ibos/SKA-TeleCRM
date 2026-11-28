@@ -5,6 +5,7 @@ import { BellRing, CheckCircle2, Phone, PhoneIncoming } from "lucide-react";
 import { useLiveCalls } from "@/hooks/useLiveCalls";
 import { useApi } from "@/hooks/useApi";
 import { Avatar, Badge, Card, Empty, ErrorBox, LiveDot, Loading, Pagination, cx, enter, statusTone } from "@/components/common/ui";
+import { canCallbackTransfer } from "@/lib/routing/transfer-rules";
 import { usePagination } from "@/hooks/usePagination";
 import { useUser } from "@/components/layout/UserContext";
 import { CallBackButton } from "@/components/reminders/LiveReminders";
@@ -55,9 +56,11 @@ export function IncomingQueuePanel() {
           <ul className="stagger space-y-3">
             {live.data.map((c) => {
               const ringing = c.status === "connecting" || c.status === "queued";
+              // Exotel calls stay "connecting" until they end, so a call put through to an agent can be transferred
+              const transferable = canCallbackTransfer(c);
               return (
                 <li key={c.id}>
-                  <Link href={c.status === "answered" ? `/calls/${c.id}#transfer` : `/calls/${c.id}`} title={c.status === "answered" ? "Open the call to add notes or transfer it" : undefined}
+                  <Link href={transferable ? `/calls/${c.id}#transfer` : `/calls/${c.id}`} title={transferable ? "Open the call to add notes or transfer it" : undefined}
                     className={cx("card-lift flex items-center gap-3 rounded-xl border bg-white p-3", ringing ? "border-sky-200 bg-sky-50/40" : c.status === "answered" ? "border-emerald-200 bg-emerald-50/30" : "border-slate-100")}>
                     <span className={cx("relative grid h-10 w-10 shrink-0 place-items-center rounded-full", c.status === "answered" ? "bg-emerald-50 text-emerald-700" : "bg-sky-50 text-sky-700")}>
                       {ringing && <span className="ping-dot absolute inset-0 rounded-full bg-sky-200" />}
@@ -70,7 +73,7 @@ export function IncomingQueuePanel() {
                     <div className="shrink-0 text-right">
                       <Badge tone={statusTone(c.status)}>{c.status === "connecting" ? `ringing ${c.agent_name}` : c.status === "queued" ? `on hold · ringing ${c.agent_name}` : c.status === "answered" ? `with ${c.agent_name}` : c.status.replace("_", " ")}</Badge>
                       {(ringing || c.status === "answered") && <Ext value={c.agent_extension} />}
-                      <p className="mt-1 text-[11px] text-slate-500">{timeAgo(c.started_at)}{c.status === "answered" && <span className="ml-1 font-semibold text-brand-700">· Transfer →</span>}</p>
+                      <p className="mt-1 text-[11px] text-slate-500">{timeAgo(c.started_at)}{transferable && <span className="ml-1 font-semibold text-brand-700">· Transfer →</span>}</p>
                     </div>
                   </Link>
                 </li>
