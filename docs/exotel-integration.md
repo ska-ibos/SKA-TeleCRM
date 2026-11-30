@@ -77,7 +77,21 @@ Connect* (configure via URL, primary + fallback = connect URL, record on, no-ans
 
 Not wired yet: the Passthrus' "if the URL returns anything else" exits (server down). Exotel then ends the call.
 
-**When `APP_BASE_URL` changes** (a new tunnel address), every URL in these boxes must be changed: about 16 fields across Passthru, Gather, Greeting (Read Text) and Connect.
+**When `APP_BASE_URL` changes** (a new tunnel address), every URL in these boxes must be changed: **31 fields** since 2026-11-30 (19 before the same-call transfer boxes) across Passthru, Gather, Greeting (Read Text) and Connect.
+
+**After the conversation (2026-11-30, same-call transfer).** Each of the two "end" Passthrus (after the main Connect, and after the no-input Connect) no longer goes to Hangup but to a short branch, saved and checked on 2026-11-30:
+
+```
+Passthru end ─ok→ Greeting (prompt URL) → Connect* (connect URL, same settings as the main Connect)
+     after the conversation ends → Passthru end
+     if nobody answers           → Greeting (prompt URL) → Passthru voicemail
+     we didn't dial anyone       → (empty: falls back to "if nobody answers")
+```
+- With a transfer waiting, `end` rings the colleague: the Greeting says "Please stay on the line. We are connecting you to Hiren." and the Connect rings Hiren.
+- Without one, the call is closed and, if the caller is still on the line (the agent hung up first), the Greeting says "Thank you for calling Single Key Advisory. Goodbye." and the Connect dials nobody.
+- Loops back to the Switchcase were tried first and are not possible: Exotel's save hangs (as on 2026-11-25). The new boxes form a plain tree, no links back.
+- Box ids: branch 1 `ae8ab52` → `a70c9e1` → `a7e6b12` / `afd6a42` → `ae5d537`; branch 2 `ac2789d` → `a2c577` → `a4016c8` / `abf7afc` → `aa7a4a5`. When copying a Connect's settings in the editor, never copy its link fields (`next`, `no-answer-redirect-number`): a cross-link makes the drop and the save fail.
+- The "Record this call?" checkbox of the new Connects is hidden in "configure via URL" mode; recording comes from TeleCRM's Connect answer (`record: true`).
 
 Notes:
 - **One Switchcase** with five cases: `menu`, `sticky`, `dial`, `voicemail`, `ended`.
@@ -150,7 +164,9 @@ Exotel has no transfer API on the PSTN plan, so a live call cannot jump to anoth
 - These calls are placed **without** `StatusCallbackEvents`: Exotel refuses a call into a flow that asks for the `answered` event ("Invalid 'StatusCallbackEvents' specified", seen live 2026-11-30), so it reports only the end (its default). Test: `tests/unit/exotel-provider.test.ts`.
 Without `EXOTEL_FLOW_ID` the old order below is used (colleague first, no message). Tests: `tests/integration/client-first-transfer.test.ts`. On the trial account the client's number must be verified in Exotel.
 
-**A. Call back from colleague (default, 2026-11-27).**
+**Same call (default for live incoming calls since 2026-11-30, `EXOTEL_SAME_CALL_TRANSFER=on`).** The agent picks the colleague and clicks **Transfer to Hiren**, tells the caller, and hangs up. Nothing is dialled at the click: `handoverCall` stores the transfer on the session (`context.handover`), and the Transfer box says "Ready: hang up now". When the agent hangs up, Exotel's `end` step arrives with the caller still on the line; `startHandover` rings Hiren (state *dialing*), and the boxes after "end" (above) say "Please stay on the line. We are connecting you to Hiren." and ring him **on the same call**. Hiren answers → the transfer is *answered*, the call is his (sticky seeded) and keeps the first answer time, so the duration covers the whole call; both recordings are kept. Hiren doesn't answer → the transfer is *no answer* and routing goes on (CRM desk without the first agent, hold queue, voicemail). The caller hangs up while Hiren rings → the call stays *completed* with the first agent, the transfer is *no answer*, and Hiren gets a callback reminder. Outbound calls (Call now) have no flow, so they still use the call-back below. Code: `handoverCall` / `startHandover` / `settleHandover` in `routing.engine.ts`, `end` in `exotel.flow.ts`; tests `tests/integration/same-call-transfer.test.ts`.
+
+**A. Call back from colleague (default before 2026-11-30; still used for outbound calls, and for all calls when `EXOTEL_SAME_CALL_TRANSFER` is not `on`).**
 1. The agent picks the colleague (and department) and clicks **Call back from <colleague>** (during the call or just after), tells the caller "<colleague> will call you right back", and hangs up.
 2. TeleCRM places a click-to-call: Exotel rings the **colleague's mobile first**, then the **client**. It is the same mechanism as *Call now* on reminders. API: `POST /api/call/transfer/callback`, engine `callbackTransfer`.
 3. When the client answers (Exotel's `answered` status callback), the transfer becomes **answered** by itself. The original call now belongs to the colleague, keeping its original answer time, which seeds the colleague's sticky agent for the department. If the colleague or the client doesn't pick up, the transfer closes as no answer or busy, and the trail says "call the client back yourself".

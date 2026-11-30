@@ -38,7 +38,7 @@ Do **not** set `BACKGROUND_JOBS` or `DEMO_SESSION_SECRET` on Vercel. `SENDBUDDY_
 ## 4. Exotel
 
 1. **Paid plan with KYC.** The trial only calls verified numbers, so real clients cannot get through.
-2. After the first production deployment, replace the tunnel address with `APP_BASE_URL` in all **19** links of call flow 1374245 (same as when the tunnel changes) and change every `?token=` to the new `TELEPHONY_WEBHOOK_SECRET`.
+2. After the first production deployment, replace the tunnel address with `APP_BASE_URL` in all **31** links of call flow 1374245 (19 before 2026-11-30) (same as when the tunnel changes) and change every `?token=` to the new `TELEPHONY_WEBHOOK_SECRET`.
 
 ## 5. Security before go-live
 
