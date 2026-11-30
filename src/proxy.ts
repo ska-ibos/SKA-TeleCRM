@@ -31,5 +31,6 @@ export async function proxy(req: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|logo/|images/|icons/).*)"],
+  // manifest.webmanifest + icons/: read by phones before anyone is signed in (install as an app)
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|manifest.webmanifest|logo/|images/|icons/).*)"],
 };
