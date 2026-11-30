@@ -1,0 +1,14 @@
+# Never upload secrets or local build output when deploying from this PC with the Vercel CLI
+# (2026-11-30: deployed without Git). Settings go in Vercel -> Project -> Environment Variables.
+.env
+.env.*
+!.env.example
+*.pem
+*service-account*.json
+telecrm-*.json
+.next
+.next-check
+node_modules
+.vercel/output
+coverage
+*.log
