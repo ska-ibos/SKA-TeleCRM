@@ -80,6 +80,10 @@ export async function currentStep(ctx: EngineCtx, callId: string): Promise<Route
     // when the person asked for was busy, say so first ("Drashti is not available… redirected")
     // on hold (nobody on the CRM desk free): "please stay on the line" instead of the connecting text
     case "dialing": {
+      // same-call transfer: always name the colleague (the connecting text needs an extension)
+      if (s.context.handover?.started && target && target.id === s.context.handover.toMemberId) {
+        return { ...base, action: "dial", prompt: transferPrompt(target.full_name, callLanguage(cfg.prompts, s.context.language)) };
+      }
       const next = s.context.hold ? P.hold?.trim() || undefined : connectingPrompt(P.connecting, target);
       const said = [redirectPrompt(P.redirecting, s.context.redirectedFrom), next].filter(Boolean).join(" ");
       return { ...base, action: "dial", prompt: said || undefined };
@@ -108,6 +112,13 @@ export function menuPrompt(p: Prompts, chosen: "hi" | "en" | undefined): string 
 export const languageOffered = (p: Prompts) => !!p.language_option?.trim();
 
 /** "Connecting you to Prachi … extension 13". Nothing is said for agents without an extension. */
+/** What the caller hears when an agent hands them over on the same call (2026-11-30). */
+export function transferPrompt(name: string, lang: "hi" | "en"): string {
+  return lang === "hi"
+    ? `Kripya line par bane rahiye. Aapko ${name} se joda ja raha hai.`
+    : `Please stay on the line. We are connecting you to ${name}.`;
+}
+
 export function connectingPrompt(template: string | undefined, agent: Pick<TeamMember, "full_name" | "extension"> | null): string | undefined {
   if (!agent?.extension) return undefined;
   const spoken = agent.extension.split("").join(" "); // "1 3", so TTS reads digits, not "thirteen"
@@ -414,17 +425,90 @@ export async function handleDialResult(ctx: EngineCtx, callId: string, result: D
   expect(l.session, "dialing");
   const target = await agentOf(ctx, l.session.target_agent_id);
   if (!target) throw notFound("Target agent");
+  const h = l.session.context.handover?.started ? l.session.context.handover : null;
   if (result === "answered") {
     const picked = opts.answeredBy && opts.answeredBy !== target.id ? await agentOf(ctx, opts.answeredBy) : null;
     const agent = picked ?? target;
     await save(ctx, l, { status: "answered", answered_agent_id: agent.id, routed_agent_id: agent.id, answered_at: ctx.now.toISOString() },
       { state: "connected", target_agent_id: agent.id }, `${agent.full_name} answered`);
+    if (h) await settleHandover(ctx, callId, h, agent.id === h.toMemberId ? "answered" : "no_answer");
     return currentStep(ctx, callId);
   }
+  // the colleague of a same-call transfer did not pick up: the transfer failed, the routing goes on
+  if (h && target.id === h.toMemberId) await settleHandover(ctx, callId, h, result);
   const c = l.session.context;
   const tried = [...new Set([...(c.tried ?? []), target.id, ...(opts.rung ?? [])])];
   const names = opts.rung && opts.rung.length > 1 ? `${opts.rung.length} agents` : target.full_name;
   return nextAfter(ctx, l, { fallback: c.fallback ?? "crm", pool: c.pool, poolDept: c.poolDept, tried }, `${names}: ${result.replace("_", " ")}`);
+}
+
+/* ---------------- same-call transfer (2026-11-30) ---------------- */
+
+/**
+ * Transfer during a live inbound Exotel call without calling the client again. The agent clicks
+ * Transfer and hangs up; Exotel's flow then goes on for the caller (after the conversation ends)
+ * and asks TeleCRM again: the caller hears the connecting message and the colleague rings, on the
+ * same call. Needs the extra boxes after the flow's "end" Passthru (docs/exotel-integration.md §4).
+ */
+export async function handoverCall(
+  ctx: EngineCtx, p: { callId: string; fromMemberId: string | null; toMemberId: string; departmentId?: string | null },
+) {
+  const l = await load(ctx, p.callId);
+  if (l.call.direction !== "inbound" || l.call.ended_at || !["dialing", "connected"].includes(l.session.state) || !canCallbackTransfer(l.call)) {
+    throw badRequest("Only a live incoming call that is with an agent can be transferred on the same call");
+  }
+  if (l.session.context.handover && !l.session.context.handover.started) throw conflict("A transfer is already waiting: hang up to put the caller through");
+  const to = await agentOf(ctx, p.toMemberId);
+  if (!to || !to.is_active) throw notFound("Target agent");
+  if (to.id === currentAgentId(l.call)) throw conflict(`The call is already with ${to.full_name}`);
+  if (to.status !== "available") throw badRequest(`${to.full_name} is ${to.status} right now. Choose someone who is available.`, { to_member_id: `${to.full_name} is ${to.status}` });
+  if (unreachable(ctx, to)) throw badRequest(`Add a mobile number for ${to.full_name} under Team first`, { to_member_id: "No mobile number on the Team page" });
+  const from = await agentOf(ctx, p.fromMemberId ?? currentAgentId(l.call));
+  const departmentId = p.departmentId ?? l.call.department_id;
+  // one transfer in flight per call (unique index): a second click gets a clear 409
+  const transfer = await ctx.store.insert<CallTransfer>("call_transfers", {
+    call_id: l.call.id, from_member_id: from?.id ?? null, to_member_id: to.id, department_id: departmentId, status: "initiated",
+  });
+  await save(ctx, l, {}, { context: { handover: { transferId: transfer.id, toMemberId: to.id, fromMemberId: from?.id ?? null, departmentId } } },
+    `Transfer ${from?.full_name ?? "?"} -> ${to.full_name}: when ${from?.full_name ?? "the agent"} hangs up, the caller is put through on the same call`);
+  return { transfer, step: await currentStep(ctx, l.call.id) };
+}
+
+/**
+ * Called when the agent's conversation ends (flow "end"): if a same-call transfer is waiting,
+ * ring the colleague now and return the dialing step; otherwise null (the call ends as usual).
+ */
+export async function startHandover(ctx: EngineCtx, callId: string): Promise<RouteStep | null> {
+  const l = await load(ctx, callId);
+  const h = l.session.context.handover;
+  if (!h || h.started || l.call.ended_at || ["ended", "voicemail", "greeting", "sticky_offer"].includes(l.session.state)) return null;
+  const t = await ctx.store.get<CallTransfer>("call_transfers", h.transferId);
+  if (!t || t.status !== "initiated") return null;
+  const to = await agentOf(ctx, h.toMemberId);
+  if (!to) return null;
+  const first = currentAgentId(l.call);
+  await save(ctx, l, {}, { context: { handover: { ...h, started: true, answeredAt: l.call.answered_at ?? null } } });
+  // the colleague, else the usual chain (CRM desk, hold queue, voicemail) without the first agent
+  return dial(ctx, await load(ctx, callId), to, `Transfer from ${(await agentOf(ctx, h.fromMemberId))?.full_name ?? "agent"} -> ${to.full_name}`,
+    { fallback: "crm", tried: first ? [first] : [] });
+}
+
+/** Settle the transfer record of a started same-call transfer, once. */
+async function settleHandover(ctx: EngineCtx, callId: string, h: NonNullable<CallSession["context"]["handover"]>, result: DialResult) {
+  const t = await ctx.store.get<CallTransfer>("call_transfers", h.transferId);
+  if (!t || t.status !== "initiated") return;
+  if (result === "answered") {
+    await completeTransfer(ctx, t.id, "answered");
+    // keep the time the first agent answered: the call lasted from then, not from the transfer
+    if (h.answeredAt) await ctx.store.update<Call>("calls", callId, { answered_at: h.answeredAt });
+    return;
+  }
+  try {
+    await ctx.store.update<CallTransfer>("call_transfers", t.id, { status: result }, { expect: { status: "initiated" } });
+  } catch (e) { if (!isStaleWrite(e)) throw e; return; }
+  const l = await load(ctx, callId);
+  const to = await agentOf(ctx, h.toMemberId);
+  await save(ctx, l, {}, {}, `Transfer to ${to?.full_name ?? "colleague"} not answered (${result.replace("_", " ")}): routing continues`);
 }
 
 export async function leaveVoicemail(ctx: EngineCtx, callId: string, message?: string | null): Promise<RouteStep> {
@@ -445,6 +529,22 @@ export async function hangup(ctx: EngineCtx, callId: string): Promise<RouteStep>
   const l = await load(ctx, callId);
   if (l.session.state === "ended") return currentStep(ctx, callId);
   const end = ctx.now.toISOString();
+  const h = l.session.context.handover;
+  if (h?.started && l.session.state === "dialing" && h.answeredAt) {
+    // the caller (or the line) ended while the colleague rang: the call itself was answered
+    // by the first agent; the transfer failed and the colleague gets a callback reminder
+    await settleHandover(ctx, callId, h, "no_answer");
+    const fresh = await load(ctx, callId);
+    const dur = Math.max(0, Math.round((ctx.now.getTime() - new Date(h.answeredAt).getTime()) / 1000));
+    await save(ctx, fresh, { status: "completed", ended_at: end, duration_sec: dur, answered_at: h.answeredAt, ...(h.fromMemberId && { answered_agent_id: h.fromMemberId, routed_agent_id: h.fromMemberId }) },
+      { state: "ended" }, "Caller hung up while the transfer rang");
+    const to = await agentOf(ctx, h.toMemberId);
+    await ctx.store.insert<Reminder>("reminders", {
+      title: `Transfer not completed: call ${l.call.from_number} back`.slice(0, 200), due_at: end,
+      client_id: l.call.client_id, call_id: callId, assigned_to: to?.id ?? null, status: "pending", source: "missed",
+    }).catch((e) => { if (!isConflict(e)) throw e; });
+    return currentStep(ctx, callId);
+  }
   if (l.session.state === "connected") {
     const dur = Math.max(0, Math.round((ctx.now.getTime() - new Date(l.call.answered_at!).getTime()) / 1000));
     await save(ctx, l, { status: "completed", ended_at: end, duration_sec: dur }, { state: "ended" }, "Call completed");

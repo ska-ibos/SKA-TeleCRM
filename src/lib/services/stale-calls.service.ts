@@ -39,7 +39,8 @@ export async function closeEndedCalls(ctx: EngineCtx, opts: { minAgeMs?: number;
         await Flow.outboundStatus(c, { CallSid: call.provider_call_id!, Status: st.status, EventType: "terminal", ConversationDuration: st.recordingUrl ? st.durationSec : 0, RecordingUrl: st.recordingUrl ?? undefined });
       } else {
         const [session] = await ctx.store.list<CallSession>("call_sessions", { eq: { call_id: call.id }, limit: 1 });
-        if (session?.state === "dialing" && st.recordingUrl) {
+        // (not while a same-call transfer rang: that recording is the first agent's conversation)
+        if (session?.state === "dialing" && st.recordingUrl && !session.context.handover?.started) {
           // the Connect applet records only a connected call: the rung agent answered
           await Engine.handleDialResult({ ...c, now: new Date(call.started_at) }, call.id, "answered").catch(() => undefined);
         }

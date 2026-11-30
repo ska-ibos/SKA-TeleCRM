@@ -19,6 +19,8 @@ export interface TelephonyProvider {
   transfer(req: TransferRequest): Promise<{ providerRef: string | null }>;
   /** True when a transfer can ring the client first with an announcement (Exotel with EXOTEL_FLOW_ID). */
   clientFirstTransfers?(): boolean;
+  /** True when a live inbound call can be transferred on the same call (EXOTEL_SAME_CALL_TRANSFER=on, flow boxes in place). */
+  sameCallTransfers?(): boolean;
   /** The provider's view of a call (2026-11-30): used to close calls whose end was never reported. */
   callStatus?(providerCallId: string): Promise<ProviderCallStatus | null>;
 }

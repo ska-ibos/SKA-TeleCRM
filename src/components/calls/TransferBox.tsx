@@ -52,13 +52,32 @@ export function TransferBox({ d, reload, title = true }: { d: Detail; reload: ()
   const narrowedDepts = !!to && deptOpts.length - 1 < deptList.length;
 
   const pending = d.transfers.find((t) => t.status === "initiated");
+  // same-call transfer chosen, agent still on the line: tell them to hang up now
+  if (d.sameCallTransfers && pending && !pending.callback_call_id && canCallbackTransfer(c)) {
+    const note = (
+      <div className="rounded-xl bg-emerald-50 px-3.5 py-3 text-sm text-emerald-900" role="status">
+        <p className="flex items-center gap-2 font-semibold">
+          <span className="relative grid h-2.5 w-2.5 shrink-0"><span className="ping-dot absolute inset-0 rounded-full bg-emerald-400" /><span className="relative h-full w-full rounded-full bg-emerald-600" /></span>
+          Ready: hang up now
+        </p>
+        <p className="mt-1">Tell the caller <b>“I am transferring you to {pending.to_name ?? "my colleague"}, please stay on the line”</b> and hang up. The caller stays on this call, hears “connecting you to {pending.to_name ?? "your colleague"}”, and {pending.to_name ?? "your colleague"}’s mobile rings.</p>
+      </div>
+    );
+    return (
+      <div id="transfer" className="scroll-mt-24">
+        {title ? <Card title={<span className="flex items-center gap-2"><ArrowRightLeft className="h-4 w-4" />Transfer call</span>}>{note}</Card> : note}
+      </div>
+    );
+  }
   if (!canCallbackTransfer(c)) {
     if (!pending) return null;
     // the call ended (the agent hung up as asked): only follow the call-back that is connecting
     const note = (
       <p className="flex items-center gap-2.5 rounded-xl bg-brand-50/70 px-3.5 py-2.5 text-sm text-brand-900" role="status">
         <span className="relative grid h-2.5 w-2.5 shrink-0"><span className="ping-dot absolute inset-0 rounded-full bg-brand-400" /><span className="relative h-full w-full rounded-full bg-brand-600" /></span>
-        {d.clientFirstTransfers
+        {!pending.callback_call_id
+          ? <>The caller is being put through to <b>{pending.to_name ?? "your colleague"}</b> on the same call. The transfer is recorded by itself.</>
+          : d.clientFirstTransfers
           ? <>TeleCRM is calling the client and connecting them to <b>{pending.to_name ?? "your colleague"}</b>. The transfer is recorded by itself.</>
           : <>TeleCRM is ringing <b>{pending.to_name ?? "your colleague"}</b>, then the client. The transfer is recorded by itself.</>}
       </p>
@@ -78,7 +97,8 @@ export function TransferBox({ d, reload, title = true }: { d: Detail; reload: ()
         await apiFetch("/api/call/transfer/callback", {
           body: { call_id: c.id, to_member_id: to, department_id: dept || null, ...(c.is_simulated && { result }), idempotencyKey: newKey() },
         });
-        toast.success(live ? `Ringing ${toName ?? "your colleague"} now. Tell the caller and hang up.` : `Ringing ${toName ?? "your colleague"} now, then the client`);
+        toast.success(d.sameCallTransfers && live ? `Ready. Tell the caller and hang up: they will be put through to ${toName ?? "your colleague"}.`
+          : live ? `Ringing ${toName ?? "your colleague"} now. Tell the caller and hang up.` : `Ringing ${toName ?? "your colleague"} now, then the client`);
       } else {
         const r = await apiFetch<{ transfer: { status: string } }>("/api/call/transfer", {
           body: { call_id: c.id, to_member_id: to, department_id: dept || null, result, idempotencyKey: newKey() },
@@ -100,7 +120,13 @@ export function TransferBox({ d, reload, title = true }: { d: Detail; reload: ()
           ))}
         </div>
       )}
-      {effMode === "callback" && (live ? (d.clientFirstTransfers ? (
+      {effMode === "callback" && (live ? (d.sameCallTransfers ? (
+        <ol className="mb-3 list-decimal space-y-1 rounded-xl bg-brand-50/70 py-2.5 pl-8 pr-3.5 text-sm text-brand-900">
+          <li>Pick the colleague and click <b>Transfer to {who}</b>.</li>
+          <li>Tell the caller <b>“I am transferring you to {toName ?? "my colleague"}, please stay on the line”</b> and hang up.</li>
+          <li>The caller stays on this call and hears <b>“connecting you to {who}”</b> while {who}’s mobile rings. The transfer is recorded by itself.</li>
+        </ol>
+      ) : d.clientFirstTransfers ? (
         <ol className="mb-3 list-decimal space-y-1 rounded-xl bg-brand-50/70 py-2.5 pl-8 pr-3.5 text-sm text-brand-900">
           <li>Pick the colleague and click <b>Call back from {who}</b>.</li>
           <li>Tell the caller <b>“I am transferring you to {toName ?? "my colleague"}, we will call you right back”</b> and hang up.</li>
@@ -126,7 +152,7 @@ export function TransferBox({ d, reload, title = true }: { d: Detail; reload: ()
         )}
       </div>
       <Button className="mt-3" loading={busy} disabled={inFlight} onClick={transfer}>
-        <ArrowRightLeft className="h-4 w-4" />{inFlight ? "Call-back in progress…" : effMode === "callback" ? `Call back from ${toName ?? "colleague"}` : "Record transfer"}
+        <ArrowRightLeft className="h-4 w-4" />{inFlight ? "Call-back in progress…" : effMode === "callback" ? (d.sameCallTransfers && live ? `Transfer to ${toName ?? "colleague"}` : `Call back from ${toName ?? "colleague"}`) : "Record transfer"}
       </Button>
     </>
   );

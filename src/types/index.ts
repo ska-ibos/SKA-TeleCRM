@@ -44,7 +44,12 @@ export interface CallSession {
   offered_agent_id: string | null; target_agent_id: string | null;
   context: { fallback?: "crm" | "voicemail"; pool?: "crm" | "department"; poolDept?: string | null; tried?: string[]; trail?: string[]; transferId?: string; departmentId?: string | null; candidateClientIds?: string[]; language?: "hi" | "en"; redirectedFrom?: string | null;
     /** Hold queue (2026-11-27): when the caller was put on hold and how many rings since. */
-    hold?: { since: string; rings: number } | null };
+    hold?: { since: string; rings: number } | null;
+    /**
+     * Same-call transfer (2026-11-30): set when the agent clicks Transfer during a live inbound
+     * call; when they hang up, the flow puts the caller through to `toMemberId` on the same call.
+     */
+    handover?: { transferId: string; toMemberId: string; fromMemberId: string | null; departmentId: string | null; started?: boolean; answeredAt?: string | null } | null };
   /** Optimistic lock, bumped on every update. */
   version: number;
   created_at: string; updated_at: string;

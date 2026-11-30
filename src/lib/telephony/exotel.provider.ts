@@ -51,6 +51,14 @@ export class ExotelProvider implements TelephonyProvider {
   }
 
   /**
+   * Same-call transfer (2026-11-30): turn on with EXOTEL_SAME_CALL_TRANSFER=on only once the call
+   * flow has the Greeting + Connect boxes after its "end" Passthrus (docs/exotel-integration.md §4).
+   */
+  sameCallTransfers() {
+    return this.isConfigured() && process.env.EXOTEL_SAME_CALL_TRANSFER?.trim().toLowerCase() === "on";
+  }
+
+  /**
    * Call details: GET /v1/Accounts/<sid>/Calls/<CallSid>.json. Used to close calls whose end
    * Exotel never reported to the flow (e.g. the caller hung up while an agent was ringing).
    * Returns null when Exotel does not know the call or cannot be reached (it is tried again later).

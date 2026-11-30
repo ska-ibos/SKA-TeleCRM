@@ -94,6 +94,8 @@ export async function getCallDetail(store: Store, id: string, opts: { scope?: Sc
     transcripts: transcriptsEnabled(),
     /** Transfers ring the client first with "connecting you to <colleague>" (EXOTEL_FLOW_ID set). */
     clientFirstTransfers: getProvider().clientFirstTransfers?.() ?? false,
+    /** A live inbound call is transferred on the same call (EXOTEL_SAME_CALL_TRANSFER=on). */
+    sameCallTransfers: !call.is_simulated && call.direction === "inbound" && !!session && (getProvider().sameCallTransfers?.() ?? false),
     transfers: transfers.map((t) => ({ ...t, from_name: n(t.from_member_id), to_name: n(t.to_member_id), to_extension: ext(t.to_member_id) })),
     notes: notes.map((x) => ({ ...x, author_name: n(x.author_id) })),
   };

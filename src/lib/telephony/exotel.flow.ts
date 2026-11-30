@@ -227,8 +227,15 @@ export async function prompt(ctx: EngineCtx, p: ExotelParams): Promise<string> {
   const step = await Engine.currentStep(ctx, call.id);
   if (step.state === "dialing") return step.prompt || "Please hold while we connect your call.";
   if (step.state === "voicemail") return step.prompt || "Please leave a message after the tone and we will call you back.";
+  // after the conversation (the Greeting behind the "end" Passthru), when no transfer is waiting
+  if (step.state === "ended") return goodbyeText(callLanguage((await loadRoutingConfig(ctx.store)).prompts, undefined));
   return "Please hold.";
 }
+
+/** Said when the agent hangs up first and nobody else is put through (2026-11-30). */
+export const goodbyeText = (lang: "hi" | "en") => lang === "hi"
+  ? "Single Key Advisory ko call karne ke liye dhanyavaad."
+  : "Thank you for calling Single Key Advisory. Goodbye.";
 
 export interface ConnectResponse {
   fetch_after_attempt: boolean;
@@ -287,9 +294,12 @@ export async function connect(ctx: EngineCtx, p: ExotelParams): Promise<ConnectR
   } else if (session?.state === "connected") {
     const agent = session.target_agent_id ? await ctx.store.get<TeamMember>("team_members", session.target_agent_id) : null;
     if (agent?.phone) numbers = [agent.phone];
-  } else if (p.DialWhomNumber) {
+  } else if (failure && p.DialWhomNumber) {
+    // only on a re-fetch after a failed ring: the same number again makes Exotel stop. On a
+    // first fetch (e.g. the Connect after the conversation) DialWhomNumber is left over from the
+    // earlier Connect and must not be dialled again
     const last = normalizePhone(p.DialWhomNumber);
-    if (last) numbers = [last]; // same as the previous fetch -> Exotel stops trying
+    if (last) numbers = [last];
   }
   const cfg = await loadRoutingConfig(ctx.store);
   return {
@@ -355,6 +365,13 @@ export async function end(ctx: EngineCtx, p: ExotelParams): Promise<{ select: Se
     const answeredBy = whom ? (await currentGroup(ctx, call.id)).find((m) => m.phone === whom)?.id ?? null : null;
     await transition(ctx, call.id, () => Engine.handleDialResult({ ...ctx, now: answeredAt }, call.id, "answered", { answeredBy }));
     await keepCallbackTransfer(ctx, call.id);
+  }
+  // same-call transfer (2026-11-30): the agent hung up after clicking Transfer, the caller is
+  // still on the line. Ring the colleague; the flow's Greeting + Connect after this step do it.
+  const handover = await Engine.startHandover(ctx, call.id);
+  if (handover) {
+    await saveRecording(ctx, call.id, p.RecordingUrl, "call");
+    return { select: selectFor(handover), step: handover };
   }
   const step = await transition(ctx, call.id, () => Engine.hangup(ctx, call.id));
   await saveRecording(ctx, call.id, p.RecordingUrl, "call");
