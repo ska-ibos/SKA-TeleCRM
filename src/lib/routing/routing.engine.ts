@@ -1,7 +1,7 @@
 import type { Store } from "../data/types";
 import { canCallbackTransfer, currentAgentId } from "./transfer-rules";
 import { AppError, badRequest, conflict, isConflict, isStaleWrite, notFound } from "../data/types";
-import type { Call, CallSession, CallTransfer, Department, DialResult, RouteStep, SessionState, TeamMember } from "@/types";
+import type { Call, CallSession, CallTransfer, Department, DialResult, Reminder, RouteStep, SessionState, TeamMember } from "@/types";
 import type { TelephonyProvider } from "../telephony/provider.interface";
 import { normalizePhone } from "../utils/phone";
 import { isWithinOfficeHours } from "../utils/date";
@@ -535,7 +535,7 @@ export async function callbackTransfer(
   const call = await ctx.store.get<Call>("calls", p.callId);
   if (!call) throw notFound("Call");
   // a live Exotel call has no answered_at until it ends, so "put through and not ended" counts too
-  if (!canCallbackTransfer(call)) throw badRequest("Only a call that is with an agent, or was answered, can be transferred");
+  if (!canCallbackTransfer(call)) throw badRequest(call.ended_at ? "This call has ended, so it cannot be transferred. Use Call now to reach the client again." : "Only a call that is with an agent can be transferred");
   const to = await agentOf(ctx, p.toMemberId);
   if (!to || !to.is_active) throw notFound("Target agent");
   if (to.id === currentAgentId(call)) throw conflict(`The call is already with ${to.full_name}`);
@@ -547,27 +547,58 @@ export async function callbackTransfer(
   const transfer = await ctx.store.insert<CallTransfer>("call_transfers", {
     call_id: call.id, from_member_id: from?.id ?? null, to_member_id: to.id, department_id: p.departmentId ?? call.department_id, status: "initiated",
   });
+  // client first (2026-11-30): the client hears "connecting you to <colleague>", then the colleague rings
+  const clientFirst = !p.result && !!ctx.provider.clientFirstTransfers?.();
   let callback: Call;
   try {
-    callback = await placeOutbound(ctx, { agentId: to.id, to: clientNumber });
+    callback = await placeOutbound(ctx, { agentId: to.id, to: clientNumber, clientFirst });
   } catch (e) {
     await ctx.store.update<CallTransfer>("call_transfers", transfer.id, { status: "failed" });
     throw e;
   }
   callback = await ctx.store.update<Call>("calls", callback.id, {
-    route_reason: `Call-back transfer from ${from?.full_name ?? "the IVR"} (${to.full_name} rings first, then the client)`,
+    route_reason: clientFirst
+      ? `Call-back transfer from ${from?.full_name ?? "the IVR"} (${CLIENT_FIRST}: the client hears "connecting you to ${to.full_name}", then ${to.full_name} rings)`
+      : `Call-back transfer from ${from?.full_name ?? "the IVR"} (${to.full_name} rings first, then the client)`,
     // keep the caller's client even when the number is shared by several clients
     ...(call.client_id && { client_id: call.client_id }),
     ...((p.departmentId ?? call.department_id) && { department_id: p.departmentId ?? call.department_id }),
   });
   await ctx.store.update<CallTransfer>("call_transfers", transfer.id, { callback_call_id: callback.id });
   const session = await sessionFor(ctx, call.id);
-  if (session) await save(ctx, { call, session }, {}, {}, `Call-back transfer ${from?.full_name ?? "?"} -> ${to.full_name}: ringing ${to.full_name}, then the client`);
+  if (session) await save(ctx, { call, session }, {}, {}, clientFirst
+    ? `Call-back transfer ${from?.full_name ?? "?"} -> ${to.full_name}: calling the client, then ${to.full_name}`
+    : `Call-back transfer ${from?.full_name ?? "?"} -> ${to.full_name}: ringing ${to.full_name}, then the client`);
   if (p.result) {
     callback = await completeOutbound(ctx, callback.id, p.result);
     if (p.result !== "answered") callback = await endOutbound(ctx, callback.id);
   }
   return { transfer: (await ctx.store.get<CallTransfer>("call_transfers", transfer.id))!, callback };
+}
+
+/** Marks a client-first transfer call-back in route_reason (the Exotel flow and status callback read it). */
+export const CLIENT_FIRST = "client first";
+export const isClientFirstLeg = (call: Pick<Call, "direction" | "route_reason">) =>
+  call.direction === "outbound" && !!call.route_reason?.startsWith("Call-back transfer") && call.route_reason.includes(`(${CLIENT_FIRST}:`);
+
+/**
+ * A client-first transfer: the colleague did not pick up after the client heard "connecting you".
+ * Settles the transfer as not answered and leaves a callback reminder with the colleague.
+ */
+export async function clientFirstFailed(ctx: EngineCtx, callId: string, result: DialResult) {
+  const before = await ctx.store.get<Call>("calls", callId);
+  if (!before || before.status !== "connecting") return before;
+  const call = await completeOutbound(ctx, callId, result);
+  const colleague = await agentOf(ctx, call.initiated_by);
+  const existing = (await ctx.store.list<Reminder>("reminders", { eq: { call_id: callId } })).find((r) => r.source !== "manual");
+  if (!existing) {
+    await ctx.store.insert<Reminder>("reminders", {
+      title: `Transfer not answered: call ${call.to_number} back${colleague ? ` (was transferred to ${colleague.full_name})` : ""}`.slice(0, 200),
+      due_at: ctx.now.toISOString(), client_id: call.client_id, call_id: callId,
+      assigned_to: colleague?.id ?? null, status: "pending", source: "missed",
+    }).catch((e) => { if (!isConflict(e)) throw e; }); // a parallel callback created it first
+  }
+  return call;
 }
 
 /** The call-back of a "Call back from colleague" transfer ended or was answered: settle that transfer once. */
@@ -578,7 +609,7 @@ async function settleCallbackTransfer(ctx: EngineCtx, callback: Call, result: Di
 
 /* ---------------- outbound (feeds missed-call routing) ---------------- */
 
-export async function placeOutbound(ctx: EngineCtx, p: { agentId: string; to: string; result?: DialResult }) {
+export async function placeOutbound(ctx: EngineCtx, p: { agentId: string; to: string; result?: DialResult; clientFirst?: boolean }) {
   const agent = await agentOf(ctx, p.agentId);
   if (!agent || !agent.is_active) throw notFound("Agent");
   if (unreachable(ctx, agent)) throw badRequest(`Add a mobile number for ${agent.full_name} under Team first - Exotel rings the agent before the client`);
@@ -594,7 +625,7 @@ export async function placeOutbound(ctx: EngineCtx, p: { agentId: string; to: st
   });
   let providerCallId: string | null;
   try {
-    ({ providerCallId } = await ctx.provider.placeOutbound({ callId: call.id, agent, to: phone }));
+    ({ providerCallId } = await ctx.provider.placeOutbound({ callId: call.id, agent, to: phone, clientFirst: p.clientFirst }));
   } catch (e) {
     // the provider refused the call (credentials, trial limits, KYC...): keep the row, but closed as failed
     await ctx.store.update<Call>("calls", call.id, {

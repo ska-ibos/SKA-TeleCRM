@@ -25,13 +25,16 @@ describe("background jobs", () => {
     const slow = new Promise<void>((r) => { release = r; });
     const first = runJobsOnce({
       drive: true, transcripts: true,
+      closeCalls: async () => { order.push("calls"); return { checked: 1, closed: 1 }; },
+      whatsapp: true, sendReminders: async () => { order.push("whatsapp"); return { sent: 2, failed: 0, skipped: 0 }; },
       archive: async () => { order.push("archive"); await slow; throw new Error("Drive down"); },
       transcribe: async () => { order.push("transcribe"); return { done: 1 }; },
     });
     expect(await runJobsOnce({ drive: true, archive: async () => order.push("second") })).toEqual({ skipped: "already running" });
     release();
-    expect(await first).toEqual({ recordings: { error: "Drive down" }, transcripts: { done: 1 } });
-    expect(order).toEqual(["archive", "transcribe"]);
-    expect(await runJobsOnce({ drive: false, transcripts: false })).toEqual({});
+    expect(await first).toEqual({ calls: { checked: 1, closed: 1 }, reminders: { sent: 2, failed: 0, skipped: 0 }, recordings: { error: "Drive down" }, transcripts: { done: 1 } });
+    expect(order).toEqual(["calls", "whatsapp", "archive", "transcribe"]);
+    // in tests the line is simulated, so there are no Exotel calls to check
+    expect(await runJobsOnce({ drive: false, transcripts: false, whatsapp: false })).toEqual({ calls: { skipped: "not on Exotel" } });
   });
 });

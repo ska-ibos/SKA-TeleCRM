@@ -37,7 +37,7 @@ export function CallTable({ calls, resetKey, pageSize }: { calls: EnrichedCall[]
               <td className="space-x-1 whitespace-nowrap">
                 <Badge tone={statusTone(c.status)}>{c.status.replace("_", " ")}</Badge>
                 {c.after_hours && <Badge tone="indigo">after hours</Badge>}
-                {c.is_simulated && <Badge tone="amber">sim</Badge>}
+                {c.is_simulated && <span title="Test call made in simulation mode: no real phone rang"><Badge tone="amber">test</Badge></span>}
               </td>
               <td className="whitespace-nowrap tabular-nums text-slate-600">{fmtDuration(c.duration_sec)}</td>
             </tr>

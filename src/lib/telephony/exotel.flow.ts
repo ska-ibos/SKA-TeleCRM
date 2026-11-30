@@ -19,6 +19,11 @@ import type { EngineCtx } from "../routing/routing.engine";
  *   Passthru  end     -> after the conversation: who answered + duration (seeds the sticky agent)
  *   Passthru  voicemail -> after the Voicemail applet: recording + callback reminder
  *
+ * Client-first transfers (2026-11-30) run through the same flow: Exotel rings the client, then
+ * starts this flow for that outbound call. start -> "dial", prompt -> "connecting you to <colleague>",
+ * connect -> the colleague's mobile, end -> answered; if the colleague does not pick up, the
+ * "nobody answers" branch says sorry and a callback reminder goes to the colleague.
+ *
  * Exotel retries and parallel callbacks are safe: every step re-reads the call's state and,
  * when the state already moved on (409 from the engine), answers from the current state
  * instead of failing the call.
@@ -85,6 +90,13 @@ async function ensureCall(ctx: EngineCtx, p: ExotelParams): Promise<Call> {
   const sid = requireSid(p);
   const existing = await findCall(ctx, sid);
   if (existing) return existing;
+  // a client-first transfer call whose Sid was not saved yet: our call id travels in CustomField
+  if (p.CustomField && /^[0-9a-f-]{36}$/i.test(p.CustomField)) {
+    const ours = await ctx.store.get<Call>("calls", p.CustomField).catch(() => null);
+    if (ours && Engine.isClientFirstLeg(ours) && (!ours.provider_call_id || ours.provider_call_id === sid)) {
+      return ours.provider_call_id ? ours : ctx.store.update<Call>("calls", ours.id, { provider_call_id: sid });
+    }
+  }
   const from = p.CallFrom ?? p.From;
   if (!from) throw new AppError(400, "bad_request", "Caller number (CallFrom/From) is missing");
   const step = await Engine.startInbound(ctx, { from, providerCallId: sid });
@@ -111,11 +123,36 @@ export function selectFor(step: Pick<RouteStep, "state">): Select {
   }
 }
 
+/* ---------------- client-first transfer leg ---------------- */
+
+/** What the client hears on a client-first transfer, in the line's main language. */
+export function transferText(kind: "connecting" | "sorry", name: string, lang: "hi" | "en"): string {
+  if (lang === "hi") {
+    return kind === "connecting"
+      ? `Namaste, Single Key Advisory se. Aapko ${name} se joda ja raha hai. Kripya line par bane rahiye.`
+      : `Maaf kijiye, ${name} abhi call nahi le paaye. Hum aapko jald hi call karenge. Dhanyavaad.`;
+  }
+  return kind === "connecting"
+    ? `Hello from Single Key Advisory. We are connecting you to ${name}. Please stay on the line.`
+    : `Sorry, ${name} could not take the call right now. We will call you back shortly. Thank you.`;
+}
+
+async function legColleague(ctx: EngineCtx, call: Call): Promise<TeamMember | null> {
+  return call.initiated_by ? ctx.store.get<TeamMember>("team_members", call.initiated_by) : null;
+}
+
+async function legPrompt(ctx: EngineCtx, call: Call): Promise<string> {
+  const cfg = await loadRoutingConfig(ctx.store);
+  const name = (await legColleague(ctx, call))?.full_name ?? "our team";
+  return transferText(call.status === "connecting" ? "connecting" : "sorry", name, callLanguage(cfg.prompts, undefined));
+}
+
 /* ------------------------------------------------------------------ */
 
 /** Passthru at the top of the flow: registers the call; after hours goes straight to voicemail. */
-export async function start(ctx: EngineCtx, p: ExotelParams): Promise<{ select: Select; step: RouteStep }> {
+export async function start(ctx: EngineCtx, p: ExotelParams): Promise<{ select: Select; step?: RouteStep }> {
   const call = await ensureCall(ctx, p);
+  if (Engine.isClientFirstLeg(call)) return { select: call.status === "connecting" ? "dial" : "ended" };
   const step = await Engine.currentStep(ctx, call.id);
   return { select: selectFor(step), step };
 }
@@ -186,6 +223,7 @@ export async function noinput(ctx: EngineCtx, p: ExotelParams): Promise<{ select
 export async function prompt(ctx: EngineCtx, p: ExotelParams): Promise<string> {
   const call = await findCall(ctx, requireSid(p));
   if (!call) return "Please hold while we connect your call.";
+  if (Engine.isClientFirstLeg(call)) return legPrompt(ctx, call);
   const step = await Engine.currentStep(ctx, call.id);
   if (step.state === "dialing") return step.prompt || "Please hold while we connect your call.";
   if (step.state === "voicemail") return step.prompt || "Please leave a message after the tone and we will call you back.";
@@ -236,6 +274,7 @@ async function currentGroup(ctx: EngineCtx, callId: string): Promise<TeamMember[
 export async function connect(ctx: EngineCtx, p: ExotelParams): Promise<ConnectResponse> {
   const call = await ensureCall(ctx, p);
   const failure = p.DialCallStatus ? DIAL_FAILURES[p.DialCallStatus] : undefined;
+  if (Engine.isClientFirstLeg(call)) return connectLeg(ctx, call, p, failure);
   let session = await sessionOf(ctx, call.id);
   if (failure && session?.state === "dialing") {
     const rung = (await currentGroup(ctx, call.id)).map((m) => m.id); // everyone rung last time failed
@@ -264,12 +303,49 @@ export async function connect(ctx: EngineCtx, p: ExotelParams): Promise<ConnectR
 }
 
 /**
+ * Connect for a client-first transfer: the colleague's mobile, once. A failed ring settles the
+ * transfer (and leaves a reminder); the same number is returned so Exotel stops and takes the
+ * "nobody answers" branch, where the client hears the sorry message.
+ */
+async function connectLeg(ctx: EngineCtx, call: Call, p: ExotelParams, failure: DialResult | undefined): Promise<ConnectResponse> {
+  const colleague = await legColleague(ctx, call);
+  let numbers: string[] = [];
+  if (failure) {
+    await Engine.clientFirstFailed(ctx, call.id, failure);
+    const last = normalizePhone(p.DialWhomNumber) ?? colleague?.phone ?? null;
+    if (last) numbers = [last];
+  } else if (call.status === "connecting" && colleague?.phone) {
+    numbers = [colleague.phone];
+  }
+  const cfg = await loadRoutingConfig(ctx.store);
+  return {
+    fetch_after_attempt: true,
+    destination: { numbers },
+    record: true, recording_channels: "dual",
+    max_ringing_duration: 30, max_conversation_duration: 3600,
+    music_on_hold: musicOnHold(cfg.hold_queue),
+  };
+}
+
+/**
  * Passthru after the conversation ends ("After the call conversation ends" transition).
  * The answered agent becomes the sticky agent through the normal engine path.
  */
-export async function end(ctx: EngineCtx, p: ExotelParams): Promise<{ select: Select; step: RouteStep }> {
+export async function end(ctx: EngineCtx, p: ExotelParams): Promise<{ select: Select; step?: RouteStep }> {
   const call = await findCall(ctx, requireSid(p));
   if (!call) throw new AppError(404, "not_found", "Call not found");
+  if (Engine.isClientFirstLeg(call)) {
+    // the colleague talked to the client: answered (settles the transfer), then closed
+    if (p.DialCallStatus === "completed" && call.status === "connecting") {
+      const answeredAt = new Date(Math.max(new Date(call.started_at).getTime(), ctx.now.getTime() - talkSeconds(p) * 1000));
+      await Engine.completeOutbound({ ...ctx, now: answeredAt }, call.id, "answered");
+    } else if (call.status === "connecting") {
+      await Engine.clientFirstFailed(ctx, call.id, DIAL_FAILURES[p.DialCallStatus ?? ""] ?? "no_answer");
+    }
+    await Engine.endOutbound(ctx, call.id);
+    await saveRecording(ctx, call.id, p.RecordingUrl, "call");
+    return { select: "ended" };
+  }
   const session = await sessionOf(ctx, call.id);
   if (session?.state === "dialing" && p.DialCallStatus === "completed") {
     const talk = talkSeconds(p);
@@ -297,9 +373,15 @@ async function keepCallbackTransfer(ctx: EngineCtx, callId: string) {
 }
 
 /** Passthru after the Voicemail applet: callback reminder + the recording link. */
-export async function voicemail(ctx: EngineCtx, p: ExotelParams): Promise<{ select: Select; step: RouteStep }> {
+export async function voicemail(ctx: EngineCtx, p: ExotelParams): Promise<{ select: Select; step?: RouteStep }> {
   const call = await findCall(ctx, requireSid(p));
   if (!call) throw new AppError(404, "not_found", "Call not found");
+  if (Engine.isClientFirstLeg(call)) {
+    // the client heard the sorry message; the reminder was left when the ring failed
+    if (call.status === "connecting") await Engine.clientFirstFailed(ctx, call.id, "no_answer");
+    await Engine.endOutbound(ctx, call.id);
+    return { select: "ended" };
+  }
   const session = await sessionOf(ctx, call.id);
   let step: RouteStep;
   if (session?.state === "voicemail") step = await transition(ctx, call.id, () => Engine.leaveVoicemail(ctx, call.id, null));
@@ -347,6 +429,16 @@ export async function outboundStatus(ctx: EngineCtx, b: ExotelStatus): Promise<C
   const status = (b.Status ?? "").toLowerCase();
   const event = (b.EventType ?? "terminal").toLowerCase();
   const talk = Math.max(0, Number(b.ConversationDuration) || 0);
+  if (Engine.isClientFirstLeg(call)) {
+    // the client picking up is not the transfer being answered: the flow's end step decides that.
+    // At the end, a call the flow never marked answered is closed as not answered.
+    if (event !== "answered") {
+      if (call.status === "connecting") await Engine.completeOutbound(ctx, call.id, OUT_FAILURES[status] ?? "no_answer");
+      call = await Engine.endOutbound(ctx, call.id);
+      await saveRecording(ctx, call.id, b.RecordingUrl, "call");
+    }
+    return call;
+  }
   if (event === "answered") {
     call = await Engine.completeOutbound(ctx, call.id, "answered");
   } else {

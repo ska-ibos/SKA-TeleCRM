@@ -1,4 +1,4 @@
-import type { OutboundRequest, TelephonyProvider } from "./provider.interface";
+import type { OutboundRequest, ProviderCallStatus, TelephonyProvider } from "./provider.interface";
 import { ProviderNotConfiguredError } from "./provider.interface";
 import { AppError } from "../data/types";
 import { webhookUrl } from "./webhook";
@@ -15,7 +15,18 @@ import { webhookUrl } from "./webhook";
  *   From = agent mobile (rung first), To = client, CallerId = ExoPhone,
  *   StatusCallback -> /api/exotel/status (answered + terminal events, JSON).
  * https://developer.exotel.com/docs/voice-v1/api-reference/connect-two-numbers
+ *
+ * Client-first transfers (2026-11-30) use "Connect a number to a call flow": the same endpoint
+ * with Url = the call flow (EXOTEL_FLOW_ID) instead of To. Exotel rings the client, then runs the
+ * flow, whose steps see an outbound call and answer with "connecting you to <colleague>" and the
+ * colleague's number (see exotel.flow.ts).
  */
+/** EXOTEL_FLOW_ID: the numeric id of the call flow (App Bazaar → the flow's edit link /flows/edit/<id>). */
+export function exotelFlowId(env: Record<string, string | undefined> = process.env): string | null {
+  const id = env.EXOTEL_FLOW_ID?.trim();
+  return id && /^\d{1,12}$/.test(id) ? id : null;
+}
+
 export class ExotelProvider implements TelephonyProvider {
   readonly name = "exotel" as const;
   readonly isSimulation = false;
@@ -35,6 +46,39 @@ export class ExotelProvider implements TelephonyProvider {
     return Boolean(c.sid && c.key && c.token && c.host && c.callerId);
   }
 
+  clientFirstTransfers() {
+    return this.isConfigured() && exotelFlowId() !== null;
+  }
+
+  /**
+   * Call details: GET /v1/Accounts/<sid>/Calls/<CallSid>.json. Used to close calls whose end
+   * Exotel never reported to the flow (e.g. the caller hung up while an agent was ringing).
+   * Returns null when Exotel does not know the call or cannot be reached (it is tried again later).
+   */
+  async callStatus(providerCallId: string): Promise<ProviderCallStatus | null> {
+    const c = this.env();
+    if (!this.isConfigured() || !/^[A-Za-z0-9_-]{6,80}$/.test(providerCallId)) return null;
+    try {
+      const res = await fetch(`https://${c.host}/v1/Accounts/${encodeURIComponent(c.sid!)}/Calls/${encodeURIComponent(providerCallId)}.json`, {
+        headers: { authorization: `Basic ${Buffer.from(`${c.key}:${c.token}`).toString("base64")}`, accept: "application/json" },
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!res.ok) return null;
+      const j = safeJson(await res.text()) as { Call?: { Status?: string; Duration?: string | number; RecordingUrl?: string | null; EndTime?: string | null } } | null;
+      const call = j?.Call;
+      if (!call?.Status) return null;
+      const recording = typeof call.RecordingUrl === "string" && /^https:\/\//.test(call.RecordingUrl) ? call.RecordingUrl : null;
+      // EndTime is "2026-11-30 11:20:05" in the account's time zone (IST)
+      const end = call.EndTime && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(call.EndTime) ? new Date(`${call.EndTime.replace(" ", "T")}+05:30`) : null;
+      return {
+        status: String(call.Status).toLowerCase(), durationSec: Math.max(0, Number(call.Duration) || 0),
+        recordingUrl: recording, endedAt: end && Number.isFinite(end.getTime()) ? end.toISOString() : null,
+      };
+    } catch {
+      return null;
+    }
+  }
+
   /** Inbound: the Connect applet asks /api/exotel/flow/connect for the number, so nothing is sent here. */
   async dialAgent(): Promise<{ providerRef: string | null }> {
     return { providerRef: null };
@@ -48,14 +92,18 @@ export class ExotelProvider implements TelephonyProvider {
     return { providerRef: null };
   }
 
-  async placeOutbound({ callId, agent, to }: OutboundRequest): Promise<{ providerCallId: string | null }> {
+  async placeOutbound({ callId, agent, to, clientFirst }: OutboundRequest): Promise<{ providerCallId: string | null }> {
     const c = this.env();
     if (!this.isConfigured()) throw new ProviderNotConfiguredError("Exotel");
     if (!agent.phone) throw new AppError(400, "agent_phone_missing", `${agent.full_name} has no mobile number in TeleCRM`);
+    const flowId = clientFirst ? exotelFlowId() : null;
+    if (clientFirst && !flowId) throw new AppError(500, "config", "EXOTEL_FLOW_ID is not set: it is needed to ring the client first");
 
     const body = new URLSearchParams({
-      From: agent.phone, To: to, CallerId: c.callerId!,
-      Record: "true", RecordingChannels: "dual",
+      // client first: ring the client, then run the call flow (which rings the agent and records)
+      ...(flowId
+        ? { From: to, CallerId: c.callerId!, Url: `http://my.exotel.com/${encodeURIComponent(c.sid!)}/exoml/start_voice/${flowId}`, CallType: "trans" }
+        : { From: agent.phone, To: to, CallerId: c.callerId!, Record: "true", RecordingChannels: "dual" }),
       TimeOut: "30",
       CustomField: callId, // echoed back on the status callback, so we can match the call before we know its Sid
       StatusCallback: webhookUrl("/api/exotel/status"),

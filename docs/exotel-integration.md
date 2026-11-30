@@ -125,6 +125,13 @@ the agent then becomes the client's "last outbound agent" for key 2.
 If Exotel refuses (wrong credentials, trial/KYC limits), the call is saved as **failed** with
 Exotel's message, and the agent sees the reason.
 
+## 3b. Calls whose end is never reported (2026-11-30)
+
+Exotel calls the flow's `end` / `voicemail` step only when the flow reaches it. If the caller hangs up while an agent's phone rings, nothing arrives, and the call stayed *connecting*: the agent's pop-up kept saying "You are getting a call" and no missed-call reminder was made.
+- **Pop-up:** shows a call only for `RING_WINDOW_MS` (75 s) after its current ring started. `liveCalls` adds `ringing_since` (the call session's `updated_at` while dialing, which changes on every ring, including hold-queue re-rings).
+- **Background check:** every background-job run (3 min, `src/lib/jobs/background.ts`) calls `closeEndedCalls` (`src/lib/services/stale-calls.service.ts`). For open Exotel calls older than 2 minutes it reads `GET https://<subdomain>/v1/Accounts/<sid>/Calls/<CallSid>.json` and, when Exotel says the call ended (completed, no-answer, busy, failed, canceled): an inbound call with a recording was answered by the rung agent; without a recording it is missed with a callback reminder; an outbound call gets the normal end handling. Calls in progress are left alone; Exotel errors are retried next run.
+- **Last resort:** the database function `tc_close_stale_calls` (6 hours, maintenance cron).
+
 ## 4. Transfers
 
 Exotel has no transfer API on the PSTN plan, so a live call cannot jump to another phone. There are two ways to hand a call over. Both are under **Transfer call** on the call page, and in the dashboard's **On a call now** panel.
@@ -134,6 +141,14 @@ Exotel has no transfer API on the PSTN plan, so a live call cannot jump to anoth
 - The live-calls list shows **Transfer →** on every ongoing call, and the incoming-call pop-up has a **Transfer** link to the panel.
 - If the colleague reaches the client before Exotel reports the end of the first call, the end still names the first agent as the one who answered. `keepCallbackTransfer` in `exotel.flow.ts` then puts the call back with the colleague, so their sticky agent is seeded. Tests: `tests/integration/live-transfer.test.ts`.
 
+**Client first, with a message (2026-11-30, needs `EXOTEL_FLOW_ID`).** With `EXOTEL_FLOW_ID` set to the call flow's id (1374245), a call-back transfer rings the **client first**: Exotel's "connect a number to a call flow" (`Calls/connect` with `Url=http://my.exotel.com/<sid>/exoml/start_voice/<flow id>`, `CustomField` = our call id) calls the client and runs the **same flow** as incoming calls, so nothing changes in Exotel. The flow steps recognise the outbound transfer call (`isClientFirstLeg`, marked "client first" in `route_reason`):
+- `start` → `dial`; `prompt` → "Hello from Single Key Advisory. We are connecting you to Prachi. Please stay on the line." (Hindi when the line's main language is Hindi: "Namaste, Single Key Advisory se. Aapko Prachi se joda ja raha hai. Kripya line par bane rahiye.");
+- `connect` → the colleague's mobile, with the hold music while it rings, recorded;
+- the conversation ends → `end`: the transfer is **answered** and the original call moves to the colleague, as before;
+- the colleague doesn't pick up → Exotel re-fetches `connect` with the failure, gets the same number back and takes the "nobody answers" branch: the client hears "Sorry, Prachi could not take the call right now. We will call you back shortly.", the transfer closes as **no answer**, and a callback reminder (due now) is assigned to the colleague (`clientFirstFailed`).
+- Exotel's `answered` status event only means the client picked up, so it is ignored for these calls; the `terminal` event closes a call the flow never marked answered.
+Without `EXOTEL_FLOW_ID` the old order below is used (colleague first, no message). Tests: `tests/integration/client-first-transfer.test.ts`. On the trial account the client's number must be verified in Exotel.
+
 **A. Call back from colleague (default, 2026-11-27).**
 1. The agent picks the colleague (and department) and clicks **Call back from <colleague>** (during the call or just after), tells the caller "<colleague> will call you right back", and hangs up.
 2. TeleCRM places a click-to-call: Exotel rings the **colleague's mobile first**, then the **client**. It is the same mechanism as *Call now* on reminders. API: `POST /api/call/transfer/callback`, engine `callbackTransfer`.
@@ -142,11 +157,13 @@ Exotel has no transfer API on the PSTN plan, so a live call cannot jump to anoth
 
 Rules:
 - The colleague must be **Available** and have a **mobile number** on the Team page.
-- The call must be with an agent now, or have been answered. It may already have ended, and it may be an outbound call. A call still in the menu, or one nobody answered, cannot be transferred.
+- The call must be **live**: with an agent now (ringing them or talking), inbound or outbound. Since 2026-11-30 an ended call cannot be transferred, and the call page no longer shows **Transfer call** after the call ends; to reach the client again use **Call now**. After the agent hangs up, a call-back that is still connecting shows as **Transfer in progress** until it settles. A call still in the menu, or one nobody answered, cannot be transferred.
 - Only one transfer per call can be in progress at a time.
 - Only the agent on the call (or being rung for it), the CRM desk, a manager or an admin can do it.
 - On the trial account both mobiles must be verified in Exotel.
 - `tc_call_transfers.callback_call_id` links the transfer to the call-back (migration `20261127000002_telecrm_callback_transfer`).
+
+**History for both agents (2026-11-30).** A transfer moves the call to the colleague (routed and answered agent), so the agent who handed it over used to lose it from Call History. Now every agent who handed over or took over a call (`tc_call_transfers` from/to, including the call-back call) sees it in Call History and may hear its recording (`transferred` set in `scopeFor`, `src/lib/services/access.service.ts`). The list row reads "Drashti → Prachi", and the agent filter finds the call under both names. Tests: `tests/integration/transfer-history.test.ts`.
 
 **B. I already transferred on my phone.** The agent conferences the colleague on the handset (Add call → Merge), then records whether they took the call (**Did they take the call?**). On most networks the conference ends when the agent who started it hangs up. Recording a transfer this way is only offered while the call is live in the IVR session. An answered transfer to a department member seeds that department's sticky agent.
 

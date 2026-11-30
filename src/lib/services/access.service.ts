@@ -1,18 +1,20 @@
 import type { Store } from "../data/types";
-import type { Call, DepartmentMember, SessionUser } from "@/types";
+import type { Call, CallTransfer, DepartmentMember, SessionUser } from "@/types";
 
 /**
  * Who sees what (spec v1.1 §3, enforced in the API before any data leaves the server):
  *  - admin, CRM desk: everything;
  *  - manager: their own calls and clients + every call in the departments they belong to;
- *  - agent: their own calls (answered, rung or placed) in the call lists.
+ *  - agent: their own calls (answered, rung or placed) in the call lists, plus every call they
+ *    transferred or were transferred (2026-11-30: a transfer moves the call to the colleague,
+ *    and the agent who handed it over lost it from their history).
  * Every signed-in user can view every client (decision 2026-11-19: agents look clients up
  * before calling). A client page shows the client's whole history, and its calls can be
  * opened from there; recordings stay restricted (canHearRecording).
  */
 export type Scope =
   | { all: true }
-  | { all: false; memberId: string | null; departments: Set<string>; manager: boolean };
+  | { all: false; memberId: string | null; departments: Set<string>; manager: boolean; transferred?: Set<string> };
 
 export async function scopeFor(store: Store, user: SessionUser): Promise<Scope> {
   if (user.role === "admin" || user.role === "crm_desk") return { all: true };
@@ -21,13 +23,26 @@ export async function scopeFor(store: Store, user: SessionUser): Promise<Scope> 
   const departments = new Set(manager && me
     ? (await store.list<DepartmentMember>("department_members", { eq: { team_member_id: me } })).map((d) => d.department_id)
     : []);
-  return { all: false, memberId: me, departments, manager };
+  return { all: false, memberId: me, departments, manager, transferred: me ? await transferredCalls(store, me) : new Set() };
 }
 
-export function canSeeCall(scope: Scope, call: Pick<Call, "answered_agent_id" | "routed_agent_id" | "initiated_by" | "department_id">): boolean {
+/** Calls this member handed over or took over: the transferred call and its call-back call. */
+async function transferredCalls(store: Store, memberId: string): Promise<Set<string>> {
+  const [from, to] = await Promise.all([
+    store.list<CallTransfer>("call_transfers", { eq: { from_member_id: memberId }, limit: 2000 }),
+    store.list<CallTransfer>("call_transfers", { eq: { to_member_id: memberId }, limit: 2000 }),
+  ]);
+  return new Set([...from, ...to].flatMap((t) => [t.call_id, t.callback_call_id].filter((x): x is string => !!x)));
+}
+
+type CallRef = Pick<Call, "answered_agent_id" | "routed_agent_id" | "initiated_by" | "department_id"> & { id?: string };
+const tookPart = (scope: Scope, call: CallRef) => !scope.all && !!call.id && !!scope.transferred?.has(call.id);
+
+export function canSeeCall(scope: Scope, call: CallRef): boolean {
   if (scope.all) return true;
   const me = scope.memberId;
   if (me && (call.answered_agent_id === me || call.routed_agent_id === me || call.initiated_by === me)) return true;
+  if (tookPart(scope, call)) return true;
   return scope.manager && call.department_id != null && scope.departments.has(call.department_id);
 }
 
@@ -42,10 +57,10 @@ export const canOpenCall = (scope: Scope, call: Parameters<typeof canSeeCall>[1]
  * Recordings (spec §8.7, §13): admins; managers for the calls they can see (their departments);
  * otherwise only the person who handled the call. The CRM desk hears the calls it handled.
  */
-export function canHearRecording(user: SessionUser, scope: Scope,
-  call: Pick<Call, "answered_agent_id" | "routed_agent_id" | "initiated_by" | "department_id">): boolean {
+export function canHearRecording(user: SessionUser, scope: Scope, call: CallRef): boolean {
   if (user.role === "admin") return true;
   if (user.role === "manager") return canSeeCall(scope, call);
   const me = user.memberId;
-  return Boolean(me && (call.answered_agent_id === me || call.routed_agent_id === me || call.initiated_by === me));
+  // both agents of a transfer took part in the call, so both may hear it
+  return Boolean(me && (call.answered_agent_id === me || call.routed_agent_id === me || call.initiated_by === me)) || tookPart(scope, call);
 }

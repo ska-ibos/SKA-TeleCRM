@@ -38,12 +38,23 @@ export const ringBurst = () => play([
 export const RING_EVERY_MS = 3_000;
 export const RING_MAX_MS = 60_000;
 
-type LiveCall = { id: string; status: string; direction: string; routed_agent_id?: string | null };
-/** Inbound calls ringing for this agent right now (not dismissed), oldest pop-up first. */
-export function ringingFor<T extends LiveCall>(calls: T[] | null | undefined, memberId: string | null | undefined, dismissed: readonly string[] = []): T[] {
+/**
+ * How long after a ring starts the pop-up still shows it. Exotel rings an agent for 30 s; after
+ * that a "connecting" call is either being talked on (Exotel reports nothing until the end) or
+ * was abandoned without an end report, and neither should keep saying "You are getting a call".
+ */
+export const RING_WINDOW_MS = 75_000;
+
+type LiveCall = { id: string; status: string; direction: string; routed_agent_id?: string | null; started_at?: string; ringing_since?: string | null };
+/** Inbound calls ringing for this agent right now (not dismissed, rung recently), oldest pop-up first. */
+export function ringingFor<T extends LiveCall>(calls: T[] | null | undefined, memberId: string | null | undefined, dismissed: readonly string[] = [], now: number = Date.now()): T[] {
   if (!memberId) return [];
+  const fresh = (c: T) => {
+    const since = Date.parse(c.ringing_since ?? c.started_at ?? "");
+    return !Number.isFinite(since) || now - since < RING_WINDOW_MS;
+  };
   // "queued" = rung from the hold queue (everyone was busy), still a call ringing this agent
-  return (calls ?? []).filter((c) => (c.status === "connecting" || c.status === "queued") && c.direction === "inbound" && c.routed_agent_id === memberId && !dismissed.includes(c.id));
+  return (calls ?? []).filter((c) => (c.status === "connecting" || c.status === "queued") && c.direction === "inbound" && c.routed_agent_id === memberId && !dismissed.includes(c.id) && fresh(c));
 }
 
 /**

@@ -1,5 +1,17 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "regions": ["bom1"],
-  "crons": [{ "path": "/api/cron/maintenance", "schedule": "30 20 * * *" }]
+  "schedules": {
+    "maintenance": {
+      "schedule": "30 20 * * *",
+      "path": "/api/cron/maintenance",
+      "requestMethod": "GET"
+    },
+    "jobs": {
+      "schedule": "*/2 * * * *",
+      "path": "/api/cron/jobs",
+      "requestMethod": "GET",
+      "jitter": 1
+    }
+  }
 }

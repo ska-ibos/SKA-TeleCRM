@@ -6,7 +6,9 @@ import type { Call } from "@/types";
  * Exotel tells TeleCRM nothing between ringing the agent (flow/connect) and the end of the call
  * (flow/end), so during the conversation an Exotel call still reads "connecting" and has no
  * answered_at. A call that is put through to an agent and has not ended therefore counts as live
- * and may be transferred; so may any call that was answered (also after it ended).
+ * and may be transferred. Since 2026-11-30 an ended call can no longer be transferred (the
+ * Transfer box only showed up there by mistake for users); to reach the client again after the
+ * call, use Call now / a callback reminder.
  */
 const LIVE_STATUSES: readonly Call["status"][] = ["connecting", "queued", "answered"];
 
@@ -18,6 +20,6 @@ export const isOngoing = (c: Pick<Call, "status" | "ended_at" | "answered_agent_
   !c.ended_at && LIVE_STATUSES.includes(c.status) && currentAgentId(c) !== null;
 
 export function canCallbackTransfer(c: Pick<Call, "status" | "ended_at" | "answered_at" | "answered_agent_id" | "routed_agent_id">): boolean {
-  if (c.status === "failed") return false;
+  if (c.status === "failed" || c.ended_at) return false;
   return c.answered_at != null || isOngoing(c);
 }

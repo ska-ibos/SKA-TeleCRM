@@ -28,7 +28,11 @@ the account's token: it is never logged, stored in the database or sent to the b
 
 Then **Settings → System → WhatsApp reminders → Test** sends a test message.
 
-## 2. Run the sender every 5 minutes
+## 2. Run the sender
+
+**On the office PC (`npm start`), nothing to do (2026-11-30):** the background jobs (every 3 minutes, `src/lib/jobs/background.ts`) send due reminders whenever `SENDBUDDY_SEND_URL` is set. Use the schedule below only on Vercel, or with `BACKGROUND_JOBS=off`. (The pg_cron call goes through `APP_BASE_URL`, which changes with every quick tunnel, so it does not suit the office PC.)
+
+### Every 5 minutes from the database (Vercel)
 
 `/api/reminders/dispatch` sends what is due. It needs `CRON_SECRET` and is called with
 `Authorization: Bearer <CRON_SECRET>`. Vercel's free plan runs cron jobs only once a day

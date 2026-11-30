@@ -3,13 +3,24 @@ import { notFound } from "../data/types";
 import type { Call, CallSession, CallTransfer, Client, Department, Note, SessionUser, TeamMember } from "@/types";
 import { canHearRecording, canOpenCall, canSeeCall, type Scope } from "./access.service";
 import { transcriptsEnabled } from "../transcription/groq";
+import { getProvider } from "../telephony/provider.factory";
 
 export interface CallFilters { status?: string; direction?: string; agentId?: string; departmentId?: string; from?: string; to?: string; q?: string; limit?: number }
 
 export async function enrichCalls(store: Store, calls: Call[]) {
-  const [team, clients, depts] = await Promise.all([
+  const [team, clients, depts, transfers] = await Promise.all([
     store.list<TeamMember>("team_members"), store.list<Client>("clients"), store.list<Department>("departments"),
+    calls.length ? store.list<CallTransfer>("call_transfers", { order: { column: "created_at" }, limit: 5000 }) : Promise.resolve([] as CallTransfer[]),
   ]);
+  // the answered transfer of each call: who handed it to whom (2026-11-30)
+  const handedOver = new Map(transfers.filter((t) => t.status === "answered").map((t) => [t.call_id, t]));
+  const parties = new Map<string, string[]>();
+  for (const t of transfers) {
+    for (const id of [t.call_id, t.callback_call_id]) {
+      if (!id) continue;
+      parties.set(id, [...(parties.get(id) ?? []), ...[t.from_member_id, t.to_member_id].filter((x): x is string => !!x)]);
+    }
+  }
   const n = (id: string | null) => team.find((m) => m.id === id)?.full_name ?? null;
   const ext = (id: string | null) => team.find((m) => m.id === id)?.extension ?? null;
   return calls.map((c) => ({
@@ -20,6 +31,10 @@ export async function enrichCalls(store: Store, calls: Call[]) {
     agent_extension: ext(c.answered_agent_id ?? c.routed_agent_id),
     initiated_by_name: n(c.initiated_by),
     initiated_by_extension: ext(c.initiated_by),
+    /** Set when the call was transferred: the agent who handed it over. */
+    transferred_from_name: n(handedOver.get(c.id)?.from_member_id ?? null),
+    /** Everyone who handed over or took over this call (for the agent filter). */
+    transfer_member_ids: parties.get(c.id) ?? [],
   }));
 }
 export type EnrichedCall = Awaited<ReturnType<typeof enrichCalls>>[number];
@@ -34,7 +49,7 @@ export async function listCalls(store: Store, f: CallFilters = {}, scope: Scope 
     order: { column: "started_at", ascending: false }, limit: Math.min(f.limit ?? 500, 2000),
   });
   let rows = await enrichCalls(store, scope.all ? calls : calls.filter((c) => canSeeCall(scope, c)));
-  if (f.agentId) rows = rows.filter((c) => [c.answered_agent_id, c.routed_agent_id, c.initiated_by].includes(f.agentId!));
+  if (f.agentId) rows = rows.filter((c) => [c.answered_agent_id, c.routed_agent_id, c.initiated_by, ...c.transfer_member_ids].includes(f.agentId!));
   if (f.q) {
     const q = f.q.toLowerCase();
     rows = rows.filter((c) => [c.from_number, c.to_number, c.client_name, c.agent_name].some((v) => v?.toLowerCase().includes(q)));
@@ -77,6 +92,8 @@ export async function getCallDetail(store: Store, id: string, opts: { scope?: Sc
     })),
     /** Whether the server can make transcripts (GROQ_API_KEY set). */
     transcripts: transcriptsEnabled(),
+    /** Transfers ring the client first with "connecting you to <colleague>" (EXOTEL_FLOW_ID set). */
+    clientFirstTransfers: getProvider().clientFirstTransfers?.() ?? false,
     transfers: transfers.map((t) => ({ ...t, from_name: n(t.from_member_id), to_name: n(t.to_member_id), to_extension: ext(t.to_member_id) })),
     notes: notes.map((x) => ({ ...x, author_name: n(x.author_id) })),
   };
@@ -84,9 +101,17 @@ export async function getCallDetail(store: Store, id: string, opts: { scope?: Sc
 
 /** Live calls (IVR / ringing / connected) for the incoming queue & screen-pop. */
 export async function liveCalls(store: Store, scope: Scope = { all: true }) {
-  const calls = await store.list<Call>("calls", {
+  const calls = (await store.list<Call>("calls", {
     in: { status: ["ringing", "in_ivr", "queued", "connecting", "answered"] },
     order: { column: "started_at", ascending: false }, limit: 100,
+  })).filter((c) => !c.ended_at && canSeeCall(scope, c));
+  const sessions = calls.length ? await store.list<CallSession>("call_sessions", { in: { call_id: calls.map((c) => c.id) } }) : [];
+  const rows = await enrichCalls(store, calls);
+  // when the current ring started: the session changes each time an agent is rung (2026-11-30).
+  // The pop-up rings only for a short while after it, so a call whose end Exotel never
+  // reported no longer rings forever.
+  return rows.map((c) => {
+    const s = sessions.find((x) => x.call_id === c.id);
+    return { ...c, ringing_since: s && (s.state === "dialing") ? s.updated_at : c.started_at };
   });
-  return enrichCalls(store, calls.filter((c) => !c.ended_at && canSeeCall(scope, c)));
 }

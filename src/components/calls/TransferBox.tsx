@@ -17,9 +17,10 @@ const RESULTS: Option[] = [{ value: "answered", label: "Answered" }, { value: "b
 type Mode = "callback" | "record";
 
 /**
- * Transfer a call (call page and the dashboard's "On a call now" panel). Shown while the call
- * is with an agent, even before Exotel reports it answered (see lib/routing/transfer-rules.ts),
- * and for any answered call afterwards. Renders nothing when the call cannot be transferred.
+ * Transfer a call (call page and the dashboard's "On a call now" panel). Shown only while the
+ * call is with an agent, even before Exotel reports it answered (see lib/routing/transfer-rules.ts).
+ * After the call ends it shows only a call-back that is still connecting (the agent hangs up right
+ * after starting it), and otherwise nothing.
  */
 export function TransferBox({ d, reload, title = true }: { d: Detail; reload: () => void; title?: boolean }) {
   const toast = useToast();
@@ -50,7 +51,24 @@ export function TransferBox({ d, reload, title = true }: { d: Detail; reload: ()
   const narrowedAgents = !!dept && membersOf(dept, available).length > 0;
   const narrowedDepts = !!to && deptOpts.length - 1 < deptList.length;
 
-  if (!canCallbackTransfer(c)) return null;
+  const pending = d.transfers.find((t) => t.status === "initiated");
+  if (!canCallbackTransfer(c)) {
+    if (!pending) return null;
+    // the call ended (the agent hung up as asked): only follow the call-back that is connecting
+    const note = (
+      <p className="flex items-center gap-2.5 rounded-xl bg-brand-50/70 px-3.5 py-2.5 text-sm text-brand-900" role="status">
+        <span className="relative grid h-2.5 w-2.5 shrink-0"><span className="ping-dot absolute inset-0 rounded-full bg-brand-400" /><span className="relative h-full w-full rounded-full bg-brand-600" /></span>
+        {d.clientFirstTransfers
+          ? <>TeleCRM is calling the client and connecting them to <b>{pending.to_name ?? "your colleague"}</b>. The transfer is recorded by itself.</>
+          : <>TeleCRM is ringing <b>{pending.to_name ?? "your colleague"}</b>, then the client. The transfer is recorded by itself.</>}
+      </p>
+    );
+    return (
+      <div id="transfer" className="scroll-mt-24">
+        {title ? <Card title={<span className="flex items-center gap-2"><ArrowRightLeft className="h-4 w-4" />Transfer in progress</span>}>{note}</Card> : note}
+      </div>
+    );
+  }
 
   async function transfer() {
     if (!to) return setToErr("Choose an agent to transfer to");
@@ -82,12 +100,19 @@ export function TransferBox({ d, reload, title = true }: { d: Detail; reload: ()
           ))}
         </div>
       )}
-      {effMode === "callback" && (live ? (
+      {effMode === "callback" && (live ? (d.clientFirstTransfers ? (
+        <ol className="mb-3 list-decimal space-y-1 rounded-xl bg-brand-50/70 py-2.5 pl-8 pr-3.5 text-sm text-brand-900">
+          <li>Pick the colleague and click <b>Call back from {who}</b>.</li>
+          <li>Tell the caller <b>“I am transferring you to {toName ?? "my colleague"}, we will call you right back”</b> and hang up.</li>
+          <li>TeleCRM calls the client back. They hear <b>“connecting you to {who}”</b> with hold music while {who}’s mobile rings. The transfer is recorded by itself.</li>
+        </ol>
+      ) : (
         <ol className="mb-3 list-decimal space-y-1 rounded-xl bg-brand-50/70 py-2.5 pl-8 pr-3.5 text-sm text-brand-900">
           <li>Pick the colleague and click <b>Call back from {who}</b>: their mobile rings now.</li>
           <li>Tell the caller <b>“{toName ?? "my colleague"} will call you right back”</b> and hang up.</li>
           <li>When {who} picks up, TeleCRM calls the client and connects them. The transfer is recorded by itself.</li>
         </ol>
+      )
       ) : (
         <p className="mb-3 rounded-xl bg-brand-50/70 px-3.5 py-2.5 text-sm text-brand-900">
           TeleCRM rings {who}’s mobile, and when they pick up, calls the client and connects them. The transfer is recorded by itself.

@@ -38,9 +38,9 @@ export function CallList({ calls, resetKey, openId, onOpen }: { calls: EnrichedC
                   <span className="ml-auto shrink-0 tabular-nums">{fmtDuration(c.duration_sec)}</span>
                 </span>
                 <span className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500">
-                  <span className="truncate">{fmtDateTime(c.started_at)}{c.department_name && ` · ${c.department_name}`}{agent && ` · ${agent}`}</span>
+                  <span className="truncate">{fmtDateTime(c.started_at)}{c.department_name && ` · ${c.department_name}`}{agent && ` · ${c.transferred_from_name ? `${c.transferred_from_name} → ` : ""}${agent}`}</span>
                   {c.after_hours && <Badge tone="indigo" className="ml-auto">after hours</Badge>}
-                  {c.is_simulated && <Badge tone="amber">sim</Badge>}
+                  {c.is_simulated && <span title="Test call made in simulation mode: no real phone rang"><Badge tone="amber">test</Badge></span>}
                 </span>
               </span>
             </ListRow>

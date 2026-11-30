@@ -79,7 +79,7 @@ describe("transfer during a live Exotel call", () => {
     await Flow.start(t.ctx(MON_11AM), t.q("CA-9"));
     const inMenu = await t.callOf("CA-9");
     expect(canCallbackTransfer(inMenu)).toBe(false);
-    await expect(E.callbackTransfer(t.ctx(MON_11AM), { callId: inMenu.id, fromMemberId: null, toMemberId: t.member("Hiren").id })).rejects.toThrow(/with an agent, or was answered/);
+    await expect(E.callbackTransfer(t.ctx(MON_11AM), { callId: inMenu.id, fromMemberId: null, toMemberId: t.member("Hiren").id })).rejects.toThrow(/Only a call that is with an agent can be transferred/);
 
     const call = await liveCallWithDesk(t, "CA-1");
     await expect(E.callbackTransfer(t.ctx(MON_11AM), { callId: call.id, fromMemberId: null, toMemberId: t.member("Jinofer").id })).rejects.toThrow(/already with Jinofer/);
@@ -92,6 +92,18 @@ describe("transfer during a live Exotel call", () => {
     const call = await t.callOf("CA-1");
     expect(call.ended_at).not.toBeNull();
     expect(isOngoing(call)).toBe(false);
+  });
+
+  it("an answered call that has ended can no longer be transferred (2026-11-30)", async () => {
+    const t = await setupLive();
+    await liveCallWithDesk(t, "CA-1");
+    await Flow.end(t.ctx(at(MON_11AM, 0.05)), t.q("CA-1", { DialCallStatus: "completed", DialCallDuration: "90", DialWhomNumber: "09811100001" }));
+    const call = await t.callOf("CA-1");
+    expect(call).toMatchObject({ status: "completed" });
+    expect(canCallbackTransfer(call)).toBe(false);
+    await expect(E.callbackTransfer(t.ctx(at(MON_11AM, 0.06)), { callId: call.id, fromMemberId: null, toMemberId: t.member("Hiren").id }))
+      .rejects.toThrow(/This call has ended, so it cannot be transferred/);
+    expect(t.placed).toEqual([]);
   });
 });
 
@@ -107,9 +119,10 @@ describe("transfer rules", () => {
     expect(isOngoing({ ...base, routed_agent_id: null })).toBe(false);
     expect(isOngoing({ ...base, ended_at: "2026-11-28T10:00:00Z" })).toBe(false);
   });
-  it("allows a call-back transfer for ongoing or answered calls, never for failed ones", () => {
+  it("allows a call-back transfer only while the call is live, never once ended or failed", () => {
     expect(canCallbackTransfer(base)).toBe(true);
-    expect(canCallbackTransfer({ ...base, status: "completed", ended_at: "x", answered_at: "y" })).toBe(true);
+    expect(canCallbackTransfer({ ...base, status: "answered", answered_at: "y", answered_agent_id: "b" })).toBe(true);
+    expect(canCallbackTransfer({ ...base, status: "completed", ended_at: "x", answered_at: "y" })).toBe(false);
     expect(canCallbackTransfer({ ...base, status: "missed", ended_at: "x" })).toBe(false);
     expect(canCallbackTransfer({ ...base, status: "failed", answered_at: "y" })).toBe(false);
   });

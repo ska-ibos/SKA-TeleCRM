@@ -20,7 +20,10 @@ export function IncomingCallScreen() {
   const { data } = useLiveCalls();
   const [dismissed, setDismissed] = useState<string[]>([]);
   const [muted, setMuted] = useState<string[]>([]);
-  const ringing = ringingFor(data, user.memberId, dismissed);
+  // re-checked every few seconds, so a ring that went stale disappears without new data
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 5_000); return () => clearInterval(t); }, []);
+  const ringing = ringingFor(data, user.memberId, dismissed, now);
   const c = ringing[0];
   const caller = c ? (c.client_name ?? formatPhone(c.from_number)) : "";
   const sound = !!c && !muted.includes(c.id);
