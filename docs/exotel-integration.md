@@ -147,6 +147,7 @@ Exotel has no transfer API on the PSTN plan, so a live call cannot jump to anoth
 - the conversation ends → `end`: the transfer is **answered** and the original call moves to the colleague, as before;
 - the colleague doesn't pick up → Exotel re-fetches `connect` with the failure, gets the same number back and takes the "nobody answers" branch: the client hears "Sorry, Prachi could not take the call right now. We will call you back shortly.", the transfer closes as **no answer**, and a callback reminder (due now) is assigned to the colleague (`clientFirstFailed`).
 - Exotel's `answered` status event only means the client picked up, so it is ignored for these calls; the `terminal` event closes a call the flow never marked answered.
+- These calls are placed **without** `StatusCallbackEvents`: Exotel refuses a call into a flow that asks for the `answered` event ("Invalid 'StatusCallbackEvents' specified", seen live 2026-11-30), so it reports only the end (its default). Test: `tests/unit/exotel-provider.test.ts`.
 Without `EXOTEL_FLOW_ID` the old order below is used (colleague first, no message). Tests: `tests/integration/client-first-transfer.test.ts`. On the trial account the client's number must be verified in Exotel.
 
 **A. Call back from colleague (default, 2026-11-27).**

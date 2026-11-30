@@ -107,8 +107,10 @@ export class ExotelProvider implements TelephonyProvider {
       TimeOut: "30",
       CustomField: callId, // echoed back on the status callback, so we can match the call before we know its Sid
       StatusCallback: webhookUrl("/api/exotel/status"),
-      "StatusCallbackEvents[0]": "terminal",
-      "StatusCallbackEvents[1]": "answered",
+      // Two-number calls also report "answered" (the client picked up). A call into the flow
+      // is refused with "Invalid 'StatusCallbackEvents' specified" (live, 2026-11-30), so it
+      // gets Exotel's default: the end of the call only (the flow's own steps report the rest).
+      ...(!flowId && { "StatusCallbackEvents[0]": "terminal", "StatusCallbackEvents[1]": "answered" }),
       StatusCallbackContentType: "application/json",
     });
     let res: Response;
