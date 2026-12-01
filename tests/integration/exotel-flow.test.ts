@@ -425,3 +425,46 @@ describe("Exotel parameters", () => {
     expect(Flow.cleanDigits(undefined)).toBe("");
   });
 });
+
+describe("missed ring: the caller hears who the call goes to before the next ring (2026-12-01)", () => {
+  afterEach(() => { delete process.env.EXOTEL_ANNOUNCE_REDIRECT; });
+
+  async function missedHiren(t: Awaited<ReturnType<typeof setupLive>>) {
+    await t.store.update("team_members", t.member("Hiren").id, { extension: "205" });
+    const s = t.sid();
+    await Flow.start(t.ctx(MON_11AM), t.q(s));
+    await Flow.input(t.ctx(MON_11AM), t.q(s, { digits: '"205#"' }));
+    expect((await Flow.connect(t.ctx(MON_11AM), t.q(s))).destination.numbers).toEqual([PHONES.Hiren]);
+    return { s, c: await Flow.connect(t.ctx(MON_11AM), t.q(s, { DialCallStatus: "no-answer", DialWhomNumber: "09811100002" })) };
+  }
+
+  it("on: stops the Connect, the Greeting names Hiren and Jinofer, redial rings Jinofer in the next Connect", async () => {
+    process.env.EXOTEL_ANNOUNCE_REDIRECT = "on";
+    const t = await setupLive();
+    const { s, c } = await missedHiren(t);
+    // the same number again: Exotel stops and takes "if nobody answers"
+    expect(c.destination.numbers).toEqual([PHONES.Hiren]);
+    expect(c.start_call_playback).toBeUndefined();
+    const said = await Flow.prompt(t.ctx(MON_11AM), t.q(s));
+    expect(said).toMatch(/^Hiren abhi uplabdh nahi hain.*Jinofer/);
+    expect(await Flow.redial(t.ctx(MON_11AM), t.q(s))).toEqual({ dial: true });
+    // the next Connect: Jinofer, no second announcement
+    const next = await Flow.connect(t.ctx(MON_11AM), t.q(s));
+    expect(next.destination.numbers).toEqual([PHONES.Jinofer]);
+    expect(next.start_call_playback).toBeUndefined();
+    // Jinofer misses too: announced once already, so the old way (same number = stop) -> voicemail
+    const after = await Flow.connect(t.ctx(MON_11AM), t.q(s, { DialCallStatus: "no-answer", DialWhomNumber: "09811100001" }));
+    expect(after.destination.numbers).toEqual([PHONES.Jinofer]);
+    const r = await Flow.redial(t.ctx(MON_11AM), t.q(s));
+    expect(r.dial).toBe(false);
+    expect((await t.callOf(s)).status).toBe("voicemail");
+    expect(await t.store.list<Reminder>("reminders", { eq: { call_id: (await t.callOf(s)).id } })).toHaveLength(1);
+  });
+
+  it("off (default): re-dials inside the Connect and plays the message when the next person answers", async () => {
+    const t = await setupLive();
+    const { c } = await missedHiren(t);
+    expect(c.destination.numbers).toEqual([PHONES.Jinofer]);
+    expect(c.start_call_playback?.value).toMatch(/Hiren.*Jinofer/);
+  });
+});

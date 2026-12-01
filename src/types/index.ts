@@ -42,7 +42,7 @@ export type SessionState = "greeting" | "sticky_offer" | "dialing" | "connected"
 export interface CallSession {
   id: string; call_id: string; state: SessionState; attempts: number;
   offered_agent_id: string | null; target_agent_id: string | null;
-  context: { fallback?: "crm" | "voicemail"; pool?: "crm" | "department"; poolDept?: string | null; tried?: string[]; trail?: string[]; transferId?: string; departmentId?: string | null; candidateClientIds?: string[]; language?: "hi" | "en"; redirectedFrom?: string | null;
+  context: { fallback?: "crm" | "voicemail"; pool?: "crm" | "department"; poolDept?: string | null; tried?: string[]; trail?: string[]; transferId?: string; departmentId?: string | null; candidateClientIds?: string[]; language?: "hi" | "en"; redirectedFrom?: string | null; /** the caller was told who the call goes to after a missed ring (2026-12-01) */ announced?: boolean;
     /** Hold queue (2026-11-27): when the caller was put on hold and how many rings since. */
     hold?: { since: string; rings: number } | null;
     /**

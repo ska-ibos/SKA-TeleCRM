@@ -17,10 +17,11 @@ import { speakable } from "@/lib/utils/speech";
  *   /api/exotel/flow/connect    Connect   -> application/json destination numbers
  *   /api/exotel/flow/end        Passthru  -> text/plain {"select":"ended"}
  *   /api/exotel/flow/voicemail  Passthru  -> text/plain {"select":"ended"}
+ *   /api/exotel/flow/redial     Passthru  -> 200 {"select":"dial"} when the call moved on to the next person, else 409 (2026-12-01)
  * Every URL carries ?token=<TELEPHONY_WEBHOOK_SECRET>. Exotel waits at most 5 s for
  * Gather/Connect, so these handlers do no work beyond the routing decision.
  */
-const STEPS = ["start", "gather", "input", "noinput", "prompt", "connect", "end", "voicemail"] as const;
+const STEPS = ["start", "gather", "input", "noinput", "prompt", "connect", "end", "voicemail", "redial"] as const;
 type Step = (typeof STEPS)[number];
 type Ctx = { params: Promise<{ step: string }> };
 
@@ -71,6 +72,11 @@ const handle = api<Ctx>(async (req, routeCtx) => {
         case "gather": return { result: json(await Flow.gather(ctx, p)) };
         case "connect": return { result: json(await Flow.connect(ctx, p)) };
         case "prompt": return { result: text(speakable(await Flow.prompt(ctx, p))) };
+        // 200 = ring the next person; anything else = done (the Passthru's other exit hangs up)
+        case "redial": {
+          const r = await Flow.redial(ctx, p);
+          return { result: r.dial ? text(JSON.stringify({ select: "dial" })) : text(JSON.stringify({ select: "ended" }), 409) };
+        }
       }
     });
 }, { limit: 1200 });

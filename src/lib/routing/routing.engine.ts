@@ -464,6 +464,19 @@ export async function handleDialResult(ctx: EngineCtx, callId: string, result: D
   return nextAfter(ctx, l, { fallback: c.fallback ?? "crm", pool: c.pool, poolDept: c.poolDept, tried, redirectedFrom }, `${names}: ${result.replace("_", " ")}`);
 }
 
+/**
+ * After a missed ring the call was moved on and Exotel is about to play the Greeting (the
+ * redirect message) before ringing the next person (2026-12-01, docs/exotel-integration.md).
+ * Marked once per call: later missed rings re-dial inside the Connect as before.
+ */
+export async function markRedirectAnnounced(ctx: EngineCtx, callId: string): Promise<RouteStep> {
+  const l = await load(ctx, callId);
+  if (l.session.state === "dialing" && !l.session.context.announced) {
+    await save(ctx, l, {}, { context: { announced: true } }, "Caller told who the call goes to (message before the next ring)");
+  }
+  return currentStep(ctx, callId);
+}
+
 /* ---------------- same-call transfer (2026-11-30) ---------------- */
 
 /**

@@ -267,6 +267,14 @@ export function musicOnHold(h: Pick<HoldQueue, "music" | "music_url">, base: str
   return { type: "default_tone" };
 }
 
+/**
+ * Tell the caller who the call goes to after a missed ring, BEFORE the next phone rings
+ * (2026-12-01). Needs the extra boxes in Exotel's "if nobody answers" branches (Greeting ->
+ * Passthru redial -> Connect, docs/exotel-integration.md §2), so it is off until
+ * EXOTEL_ANNOUNCE_REDIRECT=on. Without it the message plays when the next person answers.
+ */
+export const announceRedirects = () => process.env.EXOTEL_ANNOUNCE_REDIRECT?.trim().toLowerCase() === "on";
+
 /** The members rung in this attempt (target first; more than one only with parallel ringing). */
 async function currentGroup(ctx: EngineCtx, callId: string): Promise<TeamMember[]> {
   const cfg = await loadRoutingConfig(ctx.store);
@@ -288,8 +296,19 @@ export async function connect(ctx: EngineCtx, p: ExotelParams): Promise<ConnectR
   let session = await sessionOf(ctx, call.id);
   if (failure && session?.state === "dialing") {
     const rung = (await currentGroup(ctx, call.id)).map((m) => m.id); // everyone rung last time failed
+    const announcedBefore = !!session.context.announced;
     await transition(ctx, call.id, () => Engine.handleDialResult(ctx, call.id, failure, { rung }));
     session = await sessionOf(ctx, call.id);
+    // first missed ring, moved on to someone else: stop this Connect (the same number again), so
+    // Exotel takes "nobody answers": the Greeting says who the call goes to, then Passthru
+    // redial -> the next Connect rings them
+    const last = normalizePhone(p.DialWhomNumber);
+    if (announceRedirects() && !announcedBefore && session?.state === "dialing" && last) {
+      await transition(ctx, call.id, () => Engine.markRedirectAnnounced(ctx, call.id));
+      const cfg = await loadRoutingConfig(ctx.store);
+      return { fetch_after_attempt: true, destination: { numbers: [last] }, record: true, recording_channels: "dual",
+        max_ringing_duration: 30, max_conversation_duration: 3600, music_on_hold: musicOnHold(cfg.hold_queue) };
+    }
   }
   let numbers: string[] = [];
   let playback: ConnectResponse["start_call_playback"];
@@ -403,6 +422,18 @@ async function keepCallbackTransfer(ctx: EngineCtx, callId: string) {
 }
 
 /** Passthru after the Voicemail applet: callback reminder + the recording link. */
+/**
+ * Passthru after the Greeting in a "nobody answers" branch (2026-12-01): when the call was moved
+ * on to someone else (the Greeting just said so), answer 200 and the flow goes to the next
+ * Connect. Otherwise do what the voicemail step does and answer "not dialing" (409), so the
+ * Passthru's other exit hangs up.
+ */
+export async function redial(ctx: EngineCtx, p: ExotelParams): Promise<{ dial: boolean; step?: RouteStep }> {
+  const call = await findCall(ctx, requireSid(p));
+  if (call && !Engine.isClientFirstLeg(call) && (await sessionOf(ctx, call.id))?.state === "dialing") return { dial: true };
+  return { dial: false, ...(await voicemail(ctx, p)) };
+}
+
 export async function voicemail(ctx: EngineCtx, p: ExotelParams): Promise<{ select: Select; step?: RouteStep }> {
   const call = await findCall(ctx, requireSid(p));
   if (!call) throw new AppError(404, "not_found", "Call not found");
