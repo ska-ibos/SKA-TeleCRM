@@ -10,6 +10,7 @@ import { formatPhone } from "@/lib/utils/phone";
 import { fmtDateTime, fmtDuration } from "@/lib/utils/date";
 import type { listAssignments } from "@/lib/services/call-assignment.service";
 import { CallerRecords } from "./CallerRecords";
+import { ASSIGNED_CHANGED } from "./AssignNewCall";
 
 type Row = Awaited<ReturnType<typeof listAssignments>>[number];
 type Box = "to_me" | "by_me" | "all";
@@ -29,6 +30,9 @@ export function AssignedCallsPanel({ box }: { box: Box }) {
     if (!unseenKey) return;
     void apiFetch("/api/calls/assigned", { method: "POST", body: { ids: unseenKey.split(",").slice(0, 100) } }).catch(() => undefined);
   }, [unseenKey]);
+
+  // a call assigned with "Assign a call" shows up at once (2026-12-01)
+  useEffect(() => { const f = () => q.reload(); window.addEventListener(ASSIGNED_CHANGED, f); return () => window.removeEventListener(ASSIGNED_CHANGED, f); }, [q.reload]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function mark(id: string, s: "open" | "done") {
     try { await apiFetch("/api/calls/assigned", { method: "PATCH", body: { id, status: s } }); toast.success(s === "done" ? "Marked done" : "Opened again"); q.reload(); }

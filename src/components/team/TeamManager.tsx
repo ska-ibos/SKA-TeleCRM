@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useState } from "react";
-import { Pencil, Plus, Power, Trash2 } from "lucide-react";
+import { Pencil, Plus, Power, Search, Trash2 } from "lucide-react";
 import { Avatar, Badge, Button, Card, ConfirmButton, Empty, ErrorBox, Field, Loading, Modal, Pagination, StatusDot, enter, statusTone, useToast } from "../common/ui";
 import { usePagination } from "@/hooks/usePagination";
 import { ListRow, MasterDetail, MasterList, useOpenItem } from "../common/MasterDetail";
@@ -20,11 +20,24 @@ const STATUS_OPTS: Option[] = [{ value: "available", label: "Available" }, { val
 const ROLE_OPTS: Option[] = Object.entries(ROLE_LABELS).map(([value, label]) => ({ value, label }));
 const blank = { employee_id: "", full_name: "", email: "", phone: "", role: "agent", status: "offline", is_crm_desk: false, is_active: true };
 
+/** Members matching a search: name, email, phone (digits), extension, role, department, status. */
+export function filterMembers<T extends Pick<Row, "full_name" | "email" | "phone" | "extension" | "role" | "status" | "departments">>(rows: T[], search: string): T[] {
+  const s = search.trim().toLowerCase();
+  if (!s) return rows;
+  const digits = s.replace(/\D/g, "");
+  return rows.filter((m) =>
+    [m.full_name, m.email, m.extension, ROLE_LABELS[m.role], m.status, ...m.departments.map((d) => d.name)].some((v) => v?.toLowerCase().includes(s)) ||
+    (digits.length >= 3 && !!m.phone?.includes(digits)));
+}
+
 export function TeamManager() {
   const { can, user } = useUser();
   const toast = useToast();
   const q = useApi<Row[]>("/api/team");
-  const pg = usePagination(q.data, { pageSize: 25 });
+  // search members by name, email, phone, extension, role, department or status (2026-12-01)
+  const [search, setSearch] = useState("");
+  const shown = q.data ? filterMembers(q.data, search) : undefined;
+  const pg = usePagination(shown, { pageSize: 25, resetKey: search.trim().toLowerCase() });
   const linkable = can("team:write") && user.mode === "supabase";
   const employees = useApi<EmployeeDirectoryEntry[]>(linkable ? "/api/team?employees=1" : null);
   const [edit, setEdit] = useState<Row | "new" | null>(null);
@@ -108,9 +121,16 @@ export function TeamManager() {
   );
 
   const list = (
-    <Card title={"Team (" + (q.data?.length ?? 0) + ")"} actions={admin && <Button size="sm" onClick={() => open("new")}><Plus className="h-3 w-3" />Add member</Button>}>
+    <Card title={"Team (" + (search.trim() && shown ? shown.length + " of " : "") + (q.data?.length ?? 0) + ")"} actions={admin && <Button size="sm" onClick={() => open("new")}><Plus className="h-3 w-3" />Add member</Button>}>
       {!admin && <p className="mb-4 rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-600">Only TeleCRM admins can add, edit or remove team members. SKA OS workspace admins are TeleCRM admins - ask one to sign in, or to make you an admin here.</p>}
-      {q.error ? <ErrorBox message={q.error} onRetry={q.reload} /> : q.loading ? <Loading rows={6} /> : !q.data?.length ? <Empty title="No team members" /> : (
+      {!!q.data?.length && (
+        <div className="relative mb-3">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <input className="input pl-9" placeholder="Search name, email, phone, extension, department…" value={search} maxLength={50}
+            onChange={(e) => setSearch(e.target.value)} aria-label="Search members" />
+        </div>
+      )}
+      {q.error ? <ErrorBox message={q.error} onRetry={q.reload} /> : q.loading ? <Loading rows={6} /> : !q.data?.length ? <Empty title="No team members" /> : !shown?.length ? <Empty title="No one matches" hint="Try another name, number or department." /> : (
         <>
           <MasterList key={pg.page + "-" + pg.pageSize}>
             {pg.rows.map((m, i) => (
