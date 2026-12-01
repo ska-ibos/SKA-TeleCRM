@@ -18,8 +18,30 @@ export type Scope =
   | { all: true }
   | { all: false; memberId: string | null; departments: Set<string>; manager: boolean; transferred?: Set<string> };
 
+/**
+ * What a member may see is worked out from several tables (5+ round trips for an agent), and
+ * every API request needs it. Kept for SCOPE_TTL_MS per member (2026-12-01, speed); assigning a
+ * call clears it (forgetScopes) so the colleague sees the call at once.
+ */
+export const SCOPE_TTL_MS = 15_000;
+const scopes = new Map<string, { at: number; scope: Promise<Scope> }>();
+export function forgetScopes() { scopes.clear(); }
+
 export async function scopeFor(store: Store, user: SessionUser): Promise<Scope> {
   if (user.role === "admin" || user.role === "crm_desk") return { all: true };
+  const key = `${store.capabilities.mode}:${user.role}:${user.memberId ?? "-"}`;
+  const hit = scopes.get(key);
+  // only the real database is cached: tests use a fresh in-memory store each time
+  if (hit && store.capabilities.mode === "supabase" && Date.now() - hit.at < SCOPE_TTL_MS) return hit.scope;
+  const scope = computeScope(store, user);
+  if (store.capabilities.mode === "supabase") {
+    scopes.set(key, { at: Date.now(), scope });
+    scope.catch(() => scopes.delete(key));
+  }
+  return scope;
+}
+
+async function computeScope(store: Store, user: SessionUser): Promise<Scope> {
   const me = user.memberId;
   const manager = user.role === "manager";
   const departments = new Set(manager && me

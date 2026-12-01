@@ -50,10 +50,10 @@ export function IncomingQueuePanel() {
   const mayCall = (r: CallbackRow) => STAFF.includes(user.role) || (!!user.memberId && (r.assigned_to === user.memberId || r.created_by === user.memberId));
 
   return (
-    <div id="queue" className="grid scroll-mt-24 items-start gap-6 lg:grid-cols-2">
+    <div id="queue" className="grid scroll-mt-24 items-start gap-4 xl:grid-cols-2">
       <Card title={<span className="flex items-center gap-2"><PhoneIncoming className="h-4 w-4" />Live calls ({live.data?.length ?? 0})</span>} actions={<Badge tone="green"><LiveDot className="mr-1" />Live</Badge>}>
         {live.error ? <ErrorBox message={live.error} /> : live.loading ? <Loading rows={3} /> : !live.data?.length ? <QuietLine /> : (
-          <ul className="stagger space-y-3">
+          <ul className="stagger -mr-2 max-h-[26rem] space-y-3 overflow-y-auto overscroll-contain pr-2">
             {live.data.map((c) => {
               const ringing = c.status === "connecting" || c.status === "queued";
               // Exotel calls stay "connecting" until they end, so a call put through to an agent can be transferred

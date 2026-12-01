@@ -1,5 +1,5 @@
 import { cookies } from "next/headers";
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import type { AppRole, SessionUser, TeamMember } from "@/types";
 import { AppError, forbidden } from "../data/types";
 import { authMode, getStore } from "../data/store";
@@ -100,18 +100,43 @@ export async function resolveSupabaseUser(authUser: AuthUser): Promise<AccessRes
   return { user: null, reason: "not_provisioned" };
 }
 
+/**
+ * Sign-in check cache (2026-12-01, speed). Every API request used to ask the Supabase auth
+ * server who is signed in and then read the workspace membership and team row: 3-4 round trips
+ * before any work, and the dashboard fires about eight requests at once and keeps polling. The
+ * result is now kept for SESSION_TTL_MS per sign-in, keyed by a hash of that browser's Supabase
+ * auth cookies (never shared between people; signing out or a token refresh changes the key).
+ * A deactivated member or changed role takes effect within that time.
+ */
+type SessionState = { user: SessionUser | null; signedIn: boolean; reason?: NoAccessReason };
+export const SESSION_TTL_MS = 30_000;
+const sessions = new Map<string, { at: number; state: SessionState }>();
+export function forgetSessions() { sessions.clear(); }
+export function sessionKey(all: { name: string; value: string }[]): string | null {
+  const auth = all.filter((c) => c.name.startsWith("sb-") && c.name.includes("auth-token")).sort((a, b) => a.name.localeCompare(b.name));
+  if (!auth.length) return null;
+  return createHash("sha256").update(auth.map((c) => `${c.name}=${c.value}`).join(";")).digest("hex");
+}
+
 /** Session + why there is none: `signedIn` but no user = valid login without TeleCRM access. */
-export async function getSessionState(): Promise<{ user: SessionUser | null; signedIn: boolean; reason?: NoAccessReason }> {
+export async function getSessionState(): Promise<SessionState> {
   const { mode } = authMode();
   if (mode === "demo") {
     const user = decodeDemoSession((await cookies()).get(DEMO_COOKIE)?.value);
     return { user, signedIn: Boolean(user) };
   }
   if (mode !== "supabase") return { user: null, signedIn: false };
+  const key = sessionKey((await cookies()).getAll());
+  if (!key) return { user: null, signedIn: false };
+  const hit = sessions.get(key);
+  if (hit && Date.now() - hit.at < SESSION_TTL_MS) return hit.state;
   const { data } = await (await createClient()).auth.getUser();
-  if (!data.user) return { user: null, signedIn: false };
-  const r = await resolveSupabaseUser(data.user);
-  return { user: r.user, signedIn: true, reason: r.reason };
+  const state: SessionState = data.user ? await resolveSupabaseUser(data.user).then((r) => ({ user: r.user, signedIn: true, reason: r.reason })) : { user: null, signedIn: false };
+  if (data.user) {
+    if (sessions.size > 1000) for (const [k, v] of sessions) if (Date.now() - v.at >= SESSION_TTL_MS) sessions.delete(k);
+    sessions.set(key, { at: Date.now(), state });
+  }
+  return state;
 }
 
 export async function getSessionUser(): Promise<SessionUser | null> {

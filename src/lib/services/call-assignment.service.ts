@@ -3,7 +3,7 @@ import { badRequest, forbidden, isConflict, notFound } from "../data/types";
 import type { Call, CallAssignment, Client, Note, SessionUser, TeamMember } from "@/types";
 import type { Recording } from "./call.service";
 import { callerCalls, outsideNumber } from "./caller-history.service";
-import { canOpenCall, type Scope } from "./access.service";
+import { canOpenCall, forgetScopes, type Scope } from "./access.service";
 import { audit } from "./audit.service";
 
 /**
@@ -33,6 +33,7 @@ export async function assignCall(store: Store, user: SessionUser, scope: Scope, 
     throw e;
   }
   await audit(store, user.memberId, "assign_call", "call", call.id, { to: to.id, assignment_id: row.id });
+  forgetScopes(); // the colleague may open it straight away
   return row;
 }
 

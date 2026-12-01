@@ -19,8 +19,11 @@ export default function NewClientPage() {
   // ?phone= from an unknown caller's call page (read after mount: no search params on the server render)
   const [phone, setPhone] = useState<string | null>(null);
   useEffect(() => setPhone(new URLSearchParams(window.location.search).get("phone")?.slice(0, 20) ?? ""), []);
+  // clients come from SKA OS: there is nothing to create here, go to the list (2026-12-01)
+  const external = user.clientsManagedExternally;
+  useEffect(() => { if (external) router.replace("/clients"); }, [external, router]);
   if (!can("clients:write")) return <ErrorBox message="You do not have permission to create clients." />;
-  if (user.clientsManagedExternally) return <ErrorBox message="Clients are managed in SKA OS. Create the client there - TeleCRM picks it up automatically, including its mobile number and contacts for caller identification." />;
+  if (external) return null;
   return (
     <>
       <PageHeader title="New client" subtitle="Add a client and their phone numbers for caller identification" />

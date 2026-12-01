@@ -45,7 +45,7 @@ export function OngoingCallPanel() {
         </span>
         <div>
           <p className="font-display text-lg font-medium leading-tight text-emerald-900">On a call now</p>
-          <p className="text-xs text-emerald-800/80">Transfer it or write a note without leaving the dashboard</p>
+          <p className="text-xs text-emerald-800/80">Transfer it or write a note without leaving the dashboard. To end the call, hang up on your mobile: Exotel can't cut a call from TeleCRM.</p>
         </div>
         {mine.length > 1 && (
           <div className="ml-auto flex flex-wrap gap-1.5" role="tablist" aria-label="Your live calls">
