@@ -41,6 +41,7 @@ const DEFAULTS: Partial<Record<TableName, Record<string, unknown>>> = {
   call_sessions: { version: 0 },
   client_phone_numbers: { source: "telecrm" },
   webhook_events: { status: "processing", request_hash: null },
+  call_assignments: { status: "open", done_at: null, note: null },
 };
 
 export function matches(row: Row, q: Query = {}): boolean {

@@ -60,6 +60,11 @@ export interface CallTransfer {
   /** "Call back from colleague" (migration 20261127000002): the outbound call from the colleague to the client. */
   callback_call_id?: string | null;
 }
+/** A call handed to a colleague with a note (migration 20261130000001, 2026-11-30). */
+export interface CallAssignment {
+  id: string; call_id: string; assigned_to: string; assigned_by: string | null; note: string | null;
+  status: "open" | "done"; done_at: string | null; created_at: string; updated_at?: string;
+}
 export interface Note { id: string; client_id: string | null; call_id: string | null; author_id: string | null; body: string; created_at: string }
 export interface Tag { id: string; name: string; color: string; created_at: string }
 export interface ClientTag { id: string; client_id: string; tag_id: string; created_at: string }
@@ -67,6 +72,8 @@ export interface Reminder {
   id: string; client_id: string | null; call_id: string | null; assigned_to: string | null; created_by: string | null;
   title: string; due_at: string; status: "pending" | "done" | "cancelled";
   source: "manual" | "after_hours" | "voicemail" | "missed"; created_at: string;
+  /** The number Call now dials, typed or picked when the reminder was made (migration 20261130000001). */
+  phone?: string | null;
   /** WhatsApp delivery (migration 20261119000001). Missing = "both". */
   notify_via?: "in_app" | "whatsapp" | "both"; notified_at?: string | null; notify_error?: string | null;
   /** Outbound call placed with "Call now" (migration 20261126000002). Answered = reminder done. */

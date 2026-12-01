@@ -1,7 +1,8 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { BarChart3, Bell, LayoutDashboard, PhoneCall, Settings, Users, UserSquare2, X } from "lucide-react";
+import { BarChart3, Bell, LayoutDashboard, PhoneCall, Settings, UserRoundPlus, Users, UserSquare2, X } from "lucide-react";
+import { useApi } from "@/hooks/useApi";
 import { cx } from "../common/ui";
 import { Logo } from "../common/Logo";
 import { useUser } from "./UserContext";
@@ -13,6 +14,7 @@ export const NAV: { href: string; label: string; icon: typeof Users; perm?: Perm
   { href: "/clients", label: "Clients", icon: UserSquare2, group: "CRM" },
   { href: "/calls", label: "Call History", icon: PhoneCall, group: "CRM" },
   { href: "/reminders", label: "Reminders & Notes", icon: Bell, group: "CRM" },
+  { href: "/assigned", label: "Assigned Calls", icon: UserRoundPlus, group: "CRM" },
   { href: "/team", label: "Team", icon: Users, group: "Admin" },
   { href: "/reports", label: "Reports", icon: BarChart3, group: "Admin", perm: "reports:read" },
   { href: "/settings", label: "Settings", icon: Settings, group: "Admin" },
@@ -22,6 +24,9 @@ export function Sidebar({ open, onNavigate }: { open: boolean; onNavigate: () =>
   const path = usePathname();
   const { can } = useUser();
   const { overdue } = useLiveReminders();
+  // open calls assigned to me (2026-11-30), refreshed every 30 s
+  const assigned = useApi<{ id: string }[]>(`/api/calls/assigned?box=to_me&status=open`, 30_000);
+  const openAssigned = assigned.data?.length ?? 0;
   const groups = [...new Set(NAV.filter((n) => !n.perm || can(n.perm)).map((n) => n.group))];
   return (
     <aside className={cx("fixed inset-y-0 left-0 z-40 flex w-64 transform flex-col bg-brand-950 text-white transition-transform duration-300 ease-soft lg:translate-x-0", open ? "translate-x-0 shadow-pop" : "-translate-x-full")}>
@@ -48,6 +53,9 @@ export function Sidebar({ open, onNavigate }: { open: boolean; onNavigate: () =>
                   <n.icon className={cx("h-[18px] w-[18px] shrink-0 transition duration-200 group-hover:scale-110", active && "text-brass-300")} />{n.label}
                   {n.href === "/reminders" && overdue > 0 && (
                     <span className="ml-auto rounded-full bg-rose-500 px-2 py-0.5 text-[11px] font-bold tabular-nums text-white" aria-label={`${overdue} overdue`}>{overdue > 99 ? "99+" : overdue}</span>
+                  )}
+                  {n.href === "/assigned" && openAssigned > 0 && (
+                    <span className="ml-auto rounded-full bg-brass-400 px-2 py-0.5 text-[11px] font-bold tabular-nums text-brand-950" aria-label={`${openAssigned} open`}>{openAssigned > 99 ? "99+" : openAssigned}</span>
                   )}
                 </Link>
               );

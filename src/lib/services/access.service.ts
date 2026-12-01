@@ -1,5 +1,5 @@
 import type { Store } from "../data/types";
-import type { Call, CallTransfer, DepartmentMember, SessionUser } from "@/types";
+import type { Call, CallAssignment, CallTransfer, DepartmentMember, SessionUser } from "@/types";
 
 /**
  * Who sees what (spec v1.1 §3, enforced in the API before any data leaves the server):
@@ -7,7 +7,8 @@ import type { Call, CallTransfer, DepartmentMember, SessionUser } from "@/types"
  *  - manager: their own calls and clients + every call in the departments they belong to;
  *  - agent: their own calls (answered, rung or placed) in the call lists, plus every call they
  *    transferred or were transferred (2026-11-30: a transfer moves the call to the colleague,
- *    and the agent who handed it over lost it from their history).
+ *    and the agent who handed it over lost it from their history), and every call assigned to
+ *    them (2026-11-30, Assigned calls) - with its recording and transcript.
  * Every signed-in user can view every client (decision 2026-11-19: agents look clients up
  * before calling). A client page shows the client's whole history, and its calls can be
  * opened from there; recordings stay restricted (canHearRecording).
@@ -26,8 +27,18 @@ export async function scopeFor(store: Store, user: SessionUser): Promise<Scope> 
   return { all: false, memberId: me, departments, manager, transferred: me ? await transferredCalls(store, me) : new Set() };
 }
 
-/** Calls this member handed over or took over: the transferred call and its call-back call. */
+/** Calls this member handed over or took over (transfers), plus calls assigned to them. */
 async function transferredCalls(store: Store, memberId: string): Promise<Set<string>> {
+  const [moved, assigned] = await Promise.all([
+    handedCalls(store, memberId),
+    store.list<CallAssignment>("call_assignments", { eq: { assigned_to: memberId }, limit: 5000 }).catch(() => [] as CallAssignment[]),
+  ]);
+  for (const a of assigned) moved.add(a.call_id);
+  return moved;
+}
+
+/** Calls this member handed over or took over: the transferred call and its call-back call. */
+async function handedCalls(store: Store, memberId: string): Promise<Set<string>> {
   const [from, to] = await Promise.all([
     store.list<CallTransfer>("call_transfers", { eq: { from_member_id: memberId }, limit: 2000 }),
     store.list<CallTransfer>("call_transfers", { eq: { to_member_id: memberId }, limit: 2000 }),

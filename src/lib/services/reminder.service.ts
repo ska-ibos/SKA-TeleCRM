@@ -54,6 +54,8 @@ export function canActOnReminder(user: SessionUser, r: Reminder) {
  * otherwise the client's primary number, otherwise any number of the client.
  */
 export async function callbackNumber(store: Store, r: Reminder): Promise<string | null> {
+  // a number typed or picked on the reminder (2026-11-30) comes first
+  if (r.phone && /^\+\d{8,15}$/.test(r.phone)) return r.phone;
   if (r.call_id) {
     const call = await store.get<Call>("calls", r.call_id);
     if (call) {

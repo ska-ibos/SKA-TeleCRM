@@ -1,0 +1,101 @@
+import type { Store } from "../data/types";
+import { badRequest, forbidden, isConflict, notFound } from "../data/types";
+import type { Call, CallAssignment, Client, SessionUser, TeamMember } from "@/types";
+import { canOpenCall, type Scope } from "./access.service";
+import { audit } from "./audit.service";
+
+/**
+ * Assign a call to a colleague (2026-11-30). Anyone who may open a call can hand it to a
+ * colleague with a note ("please call them back about the GST notice"). The assignee may then
+ * open the call, hear its recording and read its transcript (see `shared` in access.service.ts),
+ * and finds it under Assigned calls until they mark it done.
+ */
+const STAFF = ["admin", "crm_desk", "manager"];
+
+export async function assignCall(store: Store, user: SessionUser, scope: Scope, input: { call_id: string; assigned_to: string; note: string | null }) {
+  const call = await store.get<Call>("calls", input.call_id);
+  if (!call || !canOpenCall(scope, call)) throw notFound("Call");
+  const to = await store.get<TeamMember>("team_members", input.assigned_to);
+  if (!to || !to.is_active) throw badRequest("Choose an active team member", { assigned_to: "Not an active team member" });
+  if (to.id === user.memberId) throw badRequest("You can't assign a call to yourself", { assigned_to: "Choose someone else" });
+  const open = await store.list<CallAssignment>("call_assignments", { eq: { call_id: call.id, assigned_to: to.id, status: "open" }, limit: 1 });
+  if (open.length) throw badRequest(`This call is already assigned to ${to.full_name} and still open`, { assigned_to: "Already assigned (open)" });
+  let row: CallAssignment;
+  try {
+    row = await store.insert<CallAssignment>("call_assignments", {
+      call_id: call.id, assigned_to: to.id, assigned_by: user.memberId, note: input.note, status: "open",
+    });
+  } catch (e) {
+    // one open assignment per call and person (unique index)
+    if (isConflict(e)) throw badRequest(`This call is already assigned to ${to.full_name} and still open`, { assigned_to: "Already assigned (open)" });
+    throw e;
+  }
+  await audit(store, user.memberId, "assign_call", "call", call.id, { to: to.id, assignment_id: row.id });
+  return row;
+}
+
+export async function updateAssignment(store: Store, user: SessionUser, input: { id: string; status: "open" | "done" }) {
+  const a = await store.get<CallAssignment>("call_assignments", input.id);
+  if (!a) throw notFound("Assignment");
+  const mayChange = STAFF.includes(user.role) || (!!user.memberId && (a.assigned_to === user.memberId || a.assigned_by === user.memberId));
+  if (!mayChange) throw forbidden("Only the person it is assigned to, who assigned it, or a manager can change it");
+  if (a.status === input.status) return a;
+  const row = await store.update<CallAssignment>("call_assignments", a.id, {
+    status: input.status, done_at: input.status === "done" ? new Date().toISOString() : null,
+  });
+  await audit(store, user.memberId, input.status === "done" ? "assignment_done" : "assignment_reopened", "call", a.call_id, { assignment_id: a.id });
+  return row;
+}
+
+/** Calls shared with this member by an assignment (open or done): they may open and hear them. */
+export async function assignedCallIds(store: Store, memberId: string): Promise<string[]> {
+  return (await store.list<CallAssignment>("call_assignments", { eq: { assigned_to: memberId }, limit: 5000 })).map((a) => a.call_id);
+}
+
+async function names(store: Store) {
+  const team = await store.list<TeamMember>("team_members");
+  return (id: string | null) => (id ? team.find((m) => m.id === id)?.full_name ?? null : null);
+}
+
+/** The assignments of one call, newest first, with names (call page). */
+export async function assignmentsForCall(store: Store, callId: string) {
+  const [rows, n] = await Promise.all([store.list<CallAssignment>("call_assignments", { eq: { call_id: callId } }), names(store)]);
+  return rows.sort((a, b) => b.created_at.localeCompare(a.created_at))
+    .map((a) => ({ ...a, assigned_to_name: n(a.assigned_to), assigned_by_name: n(a.assigned_by) }));
+}
+
+/**
+ * The Assigned calls list. `box`: to_me (default), by_me, or all (admins, CRM desk, managers).
+ * Each row carries a short summary of its call, so the list needs no second request.
+ */
+export async function listAssignments(store: Store, user: SessionUser, f: { box?: "to_me" | "by_me" | "all"; status?: "open" | "done" } = {}) {
+  const box = f.box ?? "to_me";
+  if (box === "all" && !STAFF.includes(user.role)) throw forbidden("Only admins, the CRM desk and managers can see all assignments");
+  if (box !== "all" && !user.memberId) return [];
+  const eq: Record<string, unknown> = {};
+  if (box === "to_me") eq.assigned_to = user.memberId;
+  if (box === "by_me") eq.assigned_by = user.memberId;
+  if (f.status) eq.status = f.status;
+  const rows = (await store.list<CallAssignment>("call_assignments", { eq, limit: 500 })).sort((a, b) => b.created_at.localeCompare(a.created_at));
+  if (!rows.length) return [];
+  const [calls, clients, recs, n] = await Promise.all([
+    store.list<Call>("calls", { in: { id: [...new Set(rows.map((r) => r.call_id))] } }),
+    store.list<Client>("clients"),
+    store.list<{ call_id: string; transcript_status?: string | null }>("recordings", { in: { call_id: [...new Set(rows.map((r) => r.call_id))] } }),
+    names(store),
+  ]);
+  return rows.map((a) => {
+    const c = calls.find((x) => x.id === a.call_id);
+    const r = recs.filter((x) => x.call_id === a.call_id);
+    return {
+      ...a, assigned_to_name: n(a.assigned_to), assigned_by_name: n(a.assigned_by),
+      call: c ? {
+        id: c.id, direction: c.direction, status: c.status, started_at: c.started_at, duration_sec: c.duration_sec ?? null,
+        number: c.direction === "inbound" ? c.from_number : c.to_number,
+        client_name: clients.find((x) => x.id === c.client_id)?.name ?? null,
+        agent_name: n(c.answered_agent_id ?? c.routed_agent_id ?? c.initiated_by),
+        recordings: r.length, transcripts: r.filter((x) => x.transcript_status === "done").length,
+      } : null,
+    };
+  });
+}

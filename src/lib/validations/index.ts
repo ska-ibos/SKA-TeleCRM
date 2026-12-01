@@ -117,6 +117,8 @@ export const reminderSchema = z.object({
   client_id: uuid.optional().nullable(),
   call_id: uuid.optional().nullable(),
   assigned_to: uuid.optional().nullable(),
+  /** The number Call now dials (2026-11-30): typed or picked; empty = the call's or client's number. */
+  phone: z.preprocess((v) => (typeof v === "string" && !v.trim() ? null : v), phoneSchema.nullable().optional()),
   /** omitted = the database default ("both": in the app, and on WhatsApp when it is set up) */
   notify_via: z.enum(["in_app", "whatsapp", "both"]).optional(),
 });
@@ -237,6 +239,13 @@ export const transferSchema = z.object({
 /** Transcribe one recording now (call page). `retry` re-tries a failed transcript. */
 export const transcribeSchema = z.object({ recording_id: uuid, retry: z.boolean().optional() });
 /** "Call back from colleague" transfer of a live call. `result` = simulated outcome, simulation only. */
+/** Assign a call to a colleague with a note (2026-11-30). */
+export const callAssignSchema = z.object({
+  call_id: uuid, assigned_to: uuid,
+  note: optionalText(1000),
+});
+export const callAssignUpdateSchema = z.object({ id: uuid, status: z.enum(["open", "done"]) });
+
 export const callbackTransferSchema = z.object({
   call_id: uuid, to_member_id: uuid, department_id: uuid.optional().nullable(),
   result: z.enum(["answered", "busy", "no_answer", "failed"]).optional(),

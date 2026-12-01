@@ -29,6 +29,7 @@ const MAP: Record<TableName, { read: string; write: string | null; pk?: string }
   webhook_events:       { read: "tc_webhook_events",         write: "tc_webhook_events" },
   provider_events:      { read: "tc_provider_events",        write: "tc_provider_events" },
   employees:            { read: "tc_employee_directory",     write: null },              // SKA OS employees
+  call_assignments:     { read: "tc_call_assignments",       write: "tc_call_assignments" }, // 2026-11-30
 };
 
 const PAGE = 1000;       // PostgREST max rows per request

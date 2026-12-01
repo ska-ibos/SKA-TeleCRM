@@ -13,6 +13,7 @@ import { LinkClient } from "./LinkClient";
 import { RecordingTranscript } from "./RecordingTranscript";
 import { useUser } from "../layout/UserContext";
 import { TransferBox } from "./TransferBox";
+import { AssignCallBox } from "./AssignCallBox";
 
 type Detail = Awaited<ReturnType<typeof getCallDetail>>;
 
@@ -83,6 +84,8 @@ export function CallDetails({ d, reload }: { d: Detail; reload: () => void }) {
             ))}</ul>
           </Card>
         )}
+
+        <AssignCallBox d={d} reload={reload} />
 
         <Card title="Call notes">
           {d.notes.map((n) => (

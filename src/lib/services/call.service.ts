@@ -4,6 +4,7 @@ import type { Call, CallSession, CallTransfer, Client, Department, Note, Session
 import { canHearRecording, canOpenCall, canSeeCall, type Scope } from "./access.service";
 import { transcriptsEnabled } from "../transcription/groq";
 import { getProvider } from "../telephony/provider.factory";
+import { assignmentsForCall } from "./call-assignment.service";
 
 export interface CallFilters { status?: string; direction?: string; agentId?: string; departmentId?: string; from?: string; to?: string; q?: string; limit?: number }
 
@@ -94,6 +95,8 @@ export async function getCallDetail(store: Store, id: string, opts: { scope?: Sc
     transcripts: transcriptsEnabled(),
     /** Transfers ring the client first with "connecting you to <colleague>" (EXOTEL_FLOW_ID set). */
     clientFirstTransfers: getProvider().clientFirstTransfers?.() ?? false,
+    /** Who this call was assigned to, with the note (2026-11-30). */
+    assignments: await assignmentsForCall(store, id).catch(() => []),
     /** A live inbound call is transferred on the same call (EXOTEL_SAME_CALL_TRANSFER=on). */
     sameCallTransfers: !call.is_simulated && call.direction === "inbound" && !!session && (getProvider().sameCallTransfers?.() ?? false),
     transfers: transfers.map((t) => ({ ...t, from_name: n(t.from_member_id), to_name: n(t.to_member_id), to_extension: ext(t.to_member_id) })),

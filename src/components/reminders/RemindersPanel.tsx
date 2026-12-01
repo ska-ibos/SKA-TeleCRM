@@ -10,6 +10,7 @@ import { ReminderForm } from "@/components/reminders/ReminderForm";
 import { ClientPreview } from "@/components/clients/ClientList";
 import { useUser } from "@/components/layout/UserContext";
 import { dueGroup, dueIn, fmtDateTime } from "@/lib/utils/date";
+import { formatPhone } from "@/lib/utils/phone";
 import { CallBackButton, DesktopAlertsToggle, useLiveReminders, type ReminderRow as Row } from "./LiveReminders";
 
 /** Reminders: list on the left, the selected reminder (and its client) on the right. Refreshes every 20 s. */
@@ -69,7 +70,7 @@ export function RemindersPanel() {
                       </span>
                       <span className="mt-0.5 block truncate text-xs text-slate-500">
                         <span className={overdue ? "font-semibold text-rose-600" : ""}>{now && r.status === "pending" ? dueIn(r.due_at, now.getTime()).label : fmtDateTime(r.due_at)}</span>
-                        {r.client_name && ` · ${r.client_name}`} · {r.assigned_name ?? "Unassigned"}
+                        {r.client_name && ` · ${r.client_name}`}{r.phone && ` · ${formatPhone(r.phone)}`} · {r.assigned_name ?? "Unassigned"}
                       </span>
                     </span>
                   </ListRow>
@@ -100,6 +101,7 @@ export function RemindersPanel() {
         <dl className="mt-4 grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-2 text-sm">
           <dt className="text-slate-500">Status</dt><dd><Badge tone={statusTone(opened.status)}>{opened.status}</Badge></dd>
           <dt className="text-slate-500">Assigned to</dt><dd>{opened.assigned_name ?? "Unassigned"}</dd>
+          {opened.phone && <><dt className="text-slate-500">Phone</dt><dd className="font-mono text-[13px]">{formatPhone(opened.phone)}</dd></>}
           <dt className="text-slate-500">Source</dt><dd>{opened.source === "manual" ? "Added by hand" : <Badge tone="amber">{opened.source.replace("_", " ")}</Badge>}</dd>
           <dt className="text-slate-500">WhatsApp</dt>
           <dd>{opened.notify_error ? <span title={opened.notify_error}><Badge tone="red">{opened.notified_at ? "Not sent" : "Retrying"}</Badge></span> : opened.notified_at ? <Badge tone="green">Sent {fmtDateTime(opened.notified_at)}</Badge> : "—"}</dd>
