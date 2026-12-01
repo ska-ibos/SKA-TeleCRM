@@ -2,7 +2,9 @@ import { z } from "zod";
 import { api, ok, readJson } from "@/lib/utils/response";
 import { apiCtx, param } from "@/lib/api/context";
 import { callAssignSeenSchema, callAssignUpdateSchema } from "@/lib/validations";
-import { listAssignments, markAssignmentsSeen, updateAssignment } from "@/lib/services/call-assignment.service";
+import { assignmentRecords, listAssignments, markAssignmentsSeen, updateAssignment } from "@/lib/services/call-assignment.service";
+import { transcriptsEnabled } from "@/lib/transcription/groq";
+import { uuid } from "@/lib/validations";
 
 /**
  * Assigned calls (2026-11-30): ?box=to_me|by_me|all, ?status=open|done, ?unseen=1 (completed, the
@@ -17,6 +19,9 @@ const query = z.object({
 
 export const GET = api(async (req) => {
   const { store, user } = await apiCtx();
+  // ?records=<assignment id>: the caller's calls, recordings, transcripts and notes (2026-12-01)
+  const records = param(req, "records");
+  if (records) return ok({ ...(await assignmentRecords(store, user, uuid.parse(records))), transcripts: transcriptsEnabled() });
   const f = query.parse({ box: param(req, "box"), status: param(req, "status"), unseen: param(req, "unseen") });
   return ok(await listAssignments(store, user, { box: f.box, status: f.status, unseen: f.unseen === "1" }));
 });

@@ -1,5 +1,6 @@
 import type { Store } from "../data/types";
 import type { Call, CallAssignment, CallTransfer, DepartmentMember, SessionUser } from "@/types";
+import { callerCalls } from "./caller-history.service";
 
 /**
  * Who sees what (spec v1.1 §3, enforced in the API before any data leaves the server):
@@ -34,6 +35,12 @@ async function transferredCalls(store: Store, memberId: string): Promise<Set<str
     store.list<CallAssignment>("call_assignments", { eq: { assigned_to: memberId }, limit: 5000 }).catch(() => [] as CallAssignment[]),
   ]);
   for (const a of assigned) moved.add(a.call_id);
+  // 2026-12-01: an assigned call shares the caller's records - their other calls with this
+  // client or number, with recordings and transcripts - so the colleague can follow up
+  if (assigned.length) {
+    const calls = await store.list<Call>("calls", { in: { id: [...new Set(assigned.map((a) => a.call_id))] } }).catch(() => [] as Call[]);
+    for (const c of await callerCalls(store, calls).catch(() => [] as Call[])) moved.add(c.id);
+  }
   return moved;
 }
 

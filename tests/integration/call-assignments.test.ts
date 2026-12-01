@@ -152,3 +152,37 @@ describe("the assigner is told when an assigned call is completed (2026-12-01)",
     expect(callAssignSeenSchema.safeParse({ ids: Array(101).fill(a.id) }).success).toBe(false);
   });
 });
+
+describe("an assigned call shares the caller's records (2026-12-01)", () => {
+  it("Sneha gets the caller's earlier calls with recordings, transcripts and notes, in the Assigned tab", async () => {
+    const { assignmentRecords } = await import("@/lib/services/call-assignment.service");
+    const t = await setup();
+    const hiren = userOf(t, "Hiren"), sneha = userOf(t, "Sneha");
+    // an earlier call from the same number, recorded and transcribed, with a note
+    const earlier = await hirensCall(t);
+    const rec = await t.store.insert<{ id: string }>("recordings", { call_id: earlier.id, kind: "call", provider_url: "https://recordings.exotel.com/a.mp3", transcript: "Namaste", transcript_status: "done" });
+    await t.store.insert("notes", { call_id: earlier.id, client_id: null, author_id: hiren.memberId, body: "Wants GST challan" });
+    // the call that is assigned (e.g. a later one), and a call from someone else
+    const later = await t.store.insert<Call>("calls", { direction: "inbound", from_number: "+919811155566", to_number: "+919513886363", status: "missed", routed_agent_id: hiren.memberId, started_at: new Date().toISOString(), ended_at: new Date().toISOString(), is_simulated: false });
+    const other = await E.startInbound(t.ctx(MON_11AM), { from: "+919800000999" });
+    // before: Sneha can't hear the earlier recording
+    expect(canHearRecording(sneha, await scopeFor(t.store, sneha), earlier)).toBe(false);
+
+    const a = await assignCall(t.store, hiren, await scopeFor(t.store, hiren), { call_id: later.id, assigned_to: sneha.memberId!, note: "Call back" });
+    const scope = await scopeFor(t.store, sneha);
+    expect(canHearRecording(sneha, scope, earlier)).toBe(true);
+    expect(canHearRecording(sneha, scope, (await t.store.get<Call>("calls", other.callId))!)).toBe(false);
+
+    const [card] = await listAssignments(t.store, sneha, { box: "to_me" });
+    expect(card.call).toMatchObject({ history_calls: 2, history_recordings: 1, history_transcripts: 1 });
+    const r = await assignmentRecords(t.store, sneha, a.id);
+    expect(r.calls.map((c) => c.id)).toEqual(expect.arrayContaining([earlier.id, later.id]));
+    expect(r.calls).toHaveLength(2);
+    expect(r.calls.find((c) => c.id === later.id)!.assigned).toBe(true);
+    expect(r.calls.find((c) => c.id === earlier.id)!.recordings[0]).toMatchObject({ id: rec.id, transcript: "Namaste", transcript_status: "done" });
+    expect(r.notes.map((n) => n.body)).toEqual(["Wants GST challan"]);
+    // someone else may not read them
+    await expect(assignmentRecords(t.store, userOf(t, "Rajat"), a.id)).rejects.toThrow(/not found/i);
+    expect((await assignmentRecords(t.store, hiren, a.id)).calls).toHaveLength(2);
+  });
+});

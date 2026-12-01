@@ -1,6 +1,8 @@
 import type { Store } from "../data/types";
 import { badRequest, forbidden, isConflict, notFound } from "../data/types";
-import type { Call, CallAssignment, Client, SessionUser, TeamMember } from "@/types";
+import type { Call, CallAssignment, Client, Note, SessionUser, TeamMember } from "@/types";
+import type { Recording } from "./call.service";
+import { callerCalls, outsideNumber } from "./caller-history.service";
 import { canOpenCall, type Scope } from "./access.service";
 import { audit } from "./audit.service";
 
@@ -82,15 +84,20 @@ export async function listAssignments(store: Store, user: SessionUser, f: { box?
   if (f.unseen) { eq.status = "done"; eq.done_seen_at = null; } // completed, notice not seen yet
   const rows = (await store.list<CallAssignment>("call_assignments", { eq, limit: 500 })).sort((a, b) => b.created_at.localeCompare(a.created_at));
   if (!rows.length) return [];
-  const [calls, clients, recs, n] = await Promise.all([
+  const [calls, clients, n] = await Promise.all([
     store.list<Call>("calls", { in: { id: [...new Set(rows.map((r) => r.call_id))] } }),
     store.list<Client>("clients"),
-    store.list<{ call_id: string; transcript_status?: string | null }>("recordings", { in: { call_id: [...new Set(rows.map((r) => r.call_id))] } }),
     names(store),
   ]);
+  // the caller's records shared with the assignee (2026-12-01): their calls with this client / number
+  const history = await callerCalls(store, calls);
+  const recs = history.length ? await store.list<{ call_id: string; transcript_status?: string | null }>("recordings", { in: { call_id: history.map((h) => h.id) } }) : [];
+  const sameCaller = (c: Call) => history.filter((h) => (c.client_id && h.client_id === c.client_id) || outsideNumber(h) === outsideNumber(c));
   return rows.map((a) => {
     const c = calls.find((x) => x.id === a.call_id);
     const r = recs.filter((x) => x.call_id === a.call_id);
+    const mine = c ? sameCaller(c) : [];
+    const mineRecs = recs.filter((x) => mine.some((h) => h.id === x.call_id));
     return {
       ...a, assigned_to_name: n(a.assigned_to), assigned_by_name: n(a.assigned_by),
       call: c ? {
@@ -99,6 +106,9 @@ export async function listAssignments(store: Store, user: SessionUser, f: { box?
         client_name: clients.find((x) => x.id === c.client_id)?.name ?? null,
         agent_name: n(c.answered_agent_id ?? c.routed_agent_id ?? c.initiated_by),
         recordings: r.length, transcripts: r.filter((x) => x.transcript_status === "done").length,
+        /** the caller's records shared with the assignee: calls, recordings, transcripts (2026-12-01) */
+        history_calls: mine.length, history_recordings: mineRecs.length,
+        history_transcripts: mineRecs.filter((x) => x.transcript_status === "done").length,
       } : null,
     };
   });
@@ -115,4 +125,46 @@ export async function markAssignmentsSeen(store: Store, user: SessionUser, ids: 
   let marked = 0;
   for (const r of rows) if (!r.done_seen_at) { await store.update("call_assignments", r.id, { done_seen_at: now }); marked++; }
   return { marked };
+}
+
+/**
+ * The caller's records for one assignment (2026-12-01): every call with the same client or
+ * number, newest first (at most 30), each with its recordings and transcripts, plus the notes on
+ * the client and on those calls. For the assignee, whoever assigned it, and staff.
+ */
+export async function assignmentRecords(store: Store, user: SessionUser, assignmentId: string) {
+  const a = await store.get<CallAssignment>("call_assignments", assignmentId);
+  if (!a) throw notFound("Assignment");
+  const mayRead = STAFF.includes(user.role) || (!!user.memberId && (a.assigned_to === user.memberId || a.assigned_by === user.memberId));
+  if (!mayRead) throw notFound("Assignment");
+  const call = await store.get<Call>("calls", a.call_id);
+  if (!call) throw notFound("Call");
+  const all = await callerCalls(store, [call]);
+  const calls = (all.some((c) => c.id === call.id) ? all : [call, ...all]).slice(0, 30);
+  const ids = calls.map((c) => c.id);
+  const [recs, callNotes, clientNotes, client, n] = await Promise.all([
+    store.list<Recording>("recordings", { in: { call_id: ids }, order: { column: "created_at" } }),
+    store.list<Note>("notes", { in: { call_id: ids } }),
+    call.client_id ? store.list<Note>("notes", { eq: { client_id: call.client_id } }) : Promise.resolve([] as Note[]),
+    call.client_id ? store.get<Client>("clients", call.client_id) : Promise.resolve(null),
+    names(store),
+  ]);
+  const notes = [...new Map([...callNotes, ...clientNotes].map((x) => [x.id, x])).values()]
+    .sort((x, y) => y.created_at.localeCompare(x.created_at)).slice(0, 50)
+    .map((x) => ({ id: x.id, body: x.body, created_at: x.created_at, call_id: x.call_id, author_name: n(x.author_id) }));
+  return {
+    client: client ? { id: client.id, name: client.name } : null,
+    number: outsideNumber(call),
+    calls: calls.map((c) => ({
+      id: c.id, direction: c.direction, status: c.status, started_at: c.started_at, duration_sec: c.duration_sec ?? null,
+      agent_name: n(c.answered_agent_id ?? c.routed_agent_id ?? c.initiated_by), department_id: c.department_id,
+      route_reason: c.route_reason ?? null, assigned: c.id === call.id,
+      recordings: recs.filter((r) => r.call_id === c.id).map((r) => ({
+        id: r.id, kind: r.kind, created_at: r.created_at,
+        transcript: r.transcript ?? null, transcript_en: r.transcript_en ?? null, transcript_language: r.transcript_language ?? null,
+        transcript_status: r.transcript_status ?? null, transcript_error: r.transcript_error ?? null, transcript_on_drive: Boolean(r.transcript_drive_path),
+      })),
+    })),
+    notes,
+  };
 }
