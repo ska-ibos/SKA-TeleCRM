@@ -394,7 +394,9 @@ async function holdQueue(ctx: EngineCtx, l: Loaded, reason: string, redirectedFr
   const desk = (await getCrmDeskMembers(ctx.store)).filter((m) => m.status !== "offline" && !unreachable(ctx, m));
   // round robin after the last person rung, free people first
   const start = desk.findIndex((m) => m.id === last);
-  const order = [...desk.slice(start + 1), ...desk.slice(0, start + 1)].filter((m) => m.id !== last);
+  // never the agent who handed this call over on the same call (2026-12-01)
+  const handedOver = c.handover?.started ? c.handover.fromMemberId : null;
+  const order = [...desk.slice(start + 1), ...desk.slice(0, start + 1)].filter((m) => m.id !== last && m.id !== handedOver);
   const next = order.find((m) => m.status === "available") ?? order[0];
   if (!next) return c.hold ? toVoicemail(ctx, l, `${reason}; on hold ${waited} s, nobody else to ring`) : null;
 
@@ -441,7 +443,7 @@ async function toVoicemail(ctx: EngineCtx, l: Loaded, reason: string): Promise<R
  * tried again on failure.
  */
 export async function handleDialResult(ctx: EngineCtx, callId: string, result: DialResult, opts: { answeredBy?: string | null; rung?: string[] } = {}): Promise<RouteStep> {
-  const l = await load(ctx, callId);
+  let l = await load(ctx, callId);
   expect(l.session, "dialing");
   const target = await agentOf(ctx, l.session.target_agent_id);
   if (!target) throw notFound("Target agent");
@@ -456,6 +458,12 @@ export async function handleDialResult(ctx: EngineCtx, callId: string, result: D
   }
   // the colleague of a same-call transfer did not pick up: the transfer failed, the routing goes on
   if (h && target.id === h.toMemberId) await settleHandover(ctx, callId, h, result);
+  // a transfer was set up while this phone was still ringing (Exotel doesn't report the pick-up),
+  // and nobody answered: there is no conversation to hand over, so it is cancelled (2026-12-01)
+  const waiting = l.session.context.handover && !l.session.context.handover.started ? l.session.context.handover : null;
+  if (waiting) await dropWaitingHandover(ctx, callId, waiting, `${target.full_name} did not answer`);
+  // the transfer bookkeeping above saved the session: continue from the fresh state
+  if (waiting || (h && target.id === h.toMemberId)) l = await load(ctx, callId);
   const c = l.session.context;
   const tried = [...new Set([...(c.tried ?? []), target.id, ...(opts.rung ?? [])])];
   const names = opts.rung && opts.rung.length > 1 ? `${opts.rung.length} agents` : target.full_name;
@@ -529,6 +537,20 @@ export async function startHandover(ctx: EngineCtx, callId: string): Promise<Rou
 }
 
 /** Settle the transfer record of a started same-call transfer, once. */
+/**
+ * Cancel a same-call transfer that never started (2026-12-01): it was set up while the agent's
+ * phone was still ringing and that agent never answered, or the call ended before the agent hung
+ * up. Before this it stayed "initiated" for good and the call page showed "transfer in progress".
+ */
+async function dropWaitingHandover(ctx: EngineCtx, callId: string, h: NonNullable<CallSession["context"]["handover"]>, why: string) {
+  try {
+    await ctx.store.update<CallTransfer>("call_transfers", h.transferId, { status: "failed" }, { expect: { status: "initiated" } });
+  } catch (e) { if (!isStaleWrite(e)) throw e; }
+  const l = await load(ctx, callId);
+  const to = await agentOf(ctx, h.toMemberId);
+  await save(ctx, l, {}, { context: { handover: null } }, `Transfer to ${to?.full_name ?? "colleague"} cancelled: ${why}`);
+}
+
 async function settleHandover(ctx: EngineCtx, callId: string, h: NonNullable<CallSession["context"]["handover"]>, result: DialResult) {
   const t = await ctx.store.get<CallTransfer>("call_transfers", h.transferId);
   if (!t || t.status !== "initiated") return;
@@ -579,6 +601,11 @@ export async function hangup(ctx: EngineCtx, callId: string): Promise<RouteStep>
       client_id: l.call.client_id, call_id: callId, assigned_to: to?.id ?? null, status: "pending", source: "missed",
     }).catch((e) => { if (!isConflict(e)) throw e; });
     return currentStep(ctx, callId);
+  }
+  if (h && !h.started) {
+    // a transfer was waiting for the agent to hang up, but the call ended first (2026-12-01)
+    await dropWaitingHandover(ctx, callId, h, "the call ended first");
+    return hangup(ctx, callId);
   }
   if (l.session.state === "connected") {
     const dur = Math.max(0, Math.round((ctx.now.getTime() - new Date(l.call.answered_at!).getTime()) / 1000));

@@ -119,3 +119,26 @@ describe("same-call transfer", () => {
     await expect(E.handoverCall(t2.ctx(MON_11AM), { callId: inMenu.id, fromMemberId: null, toMemberId: t2.member("Hiren").id })).rejects.toThrow(/live incoming call/);
   });
 });
+
+describe("a transfer set up while the agent's phone was still ringing (2026-12-01)", () => {
+  it("the agent never answers: the transfer is cancelled (not left 'in progress') and the call goes on", async () => {
+    const t = await setupLive();
+    const c = await t.talking(); // Jinofer's phone rings; Exotel can't tell us whether she picked up
+    await E.handoverCall(t.ctx(at(MON_11AM, 0.01)), { callId: c.id, fromMemberId: t.member("Jinofer").id, toMemberId: t.member("Hiren").id });
+    // Jinofer's phone rings out
+    await Flow.connect(t.ctx(at(MON_11AM, 0.02)), t.q({ DialCallStatus: "no-answer", DialWhomNumber: "09811100001" }));
+    expect((await t.transfers(c.id))[0].status).toBe("failed");
+    const [s] = await t.store.list<{ context: { handover?: unknown; trail?: string[] } }>("call_sessions", { eq: { call_id: c.id } });
+    expect(s.context.handover).toBeNull();
+    expect(s.context.trail?.some((x) => /Transfer to Hiren cancelled: Jinofer did not answer/.test(x))).toBe(true);
+  });
+
+  it("the caller hangs up before the agent did: the waiting transfer is cancelled too", async () => {
+    const t = await setupLive();
+    const c = await t.talking();
+    await E.handoverCall(t.ctx(at(MON_11AM, 0.01)), { callId: c.id, fromMemberId: t.member("Jinofer").id, toMemberId: t.member("Hiren").id });
+    await E.hangup(t.ctx(at(MON_11AM, 0.02)), c.id);
+    expect((await t.transfers(c.id))[0].status).toBe("failed");
+    expect((await t.call()).ended_at).toBeTruthy();
+  });
+});
