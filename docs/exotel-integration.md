@@ -77,7 +77,7 @@ Connect* (configure via URL, primary + fallback = connect URL, record on, no-ans
 
 Not wired yet: the Passthrus' "if the URL returns anything else" exits (server down). Exotel then ends the call.
 
-**When `APP_BASE_URL` changes** (a new tunnel address), every URL in these boxes must be changed: **31 fields** since 2026-11-30 (19 before the same-call transfer boxes) across Passthru, Gather, Greeting (Read Text) and Connect.
+**When `APP_BASE_URL` changes** (a new tunnel address), every URL in these boxes must be changed: **41 fields** since 2026-12-01 (31 after the same-call transfer boxes of 2026-11-30, 19 before) across Passthru, Gather, Greeting (Read Text) and Connect.
 
 **After the conversation (2026-11-30, same-call transfer).** Each of the two "end" Passthrus (after the main Connect, and after the no-input Connect) no longer goes to Hangup but to a short branch, saved and checked on 2026-11-30:
 
@@ -91,6 +91,21 @@ Passthru end ─ok→ Greeting (prompt URL) → Connect* (connect URL, same sett
 - Without one, the call is closed and, if the caller is still on the line (the agent hung up first), the Greeting says "Thank you for calling Single Key Advisory. Goodbye." and the Connect dials nobody.
 - Loops back to the Switchcase were tried first and are not possible: Exotel's save hangs (as on 2026-11-25). The new boxes form a plain tree, no links back.
 - Box ids: branch 1 `ae8ab52` → `a70c9e1` → `a7e6b12` / `afd6a42` → `ae5d537`; branch 2 `ac2789d` → `a2c577` → `a4016c8` / `abf7afc` → `aa7a4a5`. When copying a Connect's settings in the editor, never copy its link fields (`next`, `no-answer-redirect-number`): a cross-link makes the drop and the save fail.
+**After a missed ring (2026-12-01, `EXOTEL_ANNOUNCE_REDIRECT=on`).** The two "if nobody answers" branches of the main Connect and the no-input Connect now go on to a second Connect, so the caller hears who the call goes to *before* the next phone rings:
+
+```
+Connect* if nobody answers → Greeting (prompt) → Passthru redial
+     200 (moved on to someone) → Connect* (connect URL)
+          after the conversation ends → Passthru end
+          if nobody answers           → Greeting (prompt) → Passthru voicemail
+     anything else (409)       → Hangup   (redial already did the voicemail step)
+```
+- How it works: on the **first** missed ring, `connect` moves the call on (CRM desk etc.) but returns the same number, so Exotel stops ringing and takes "if nobody answers". The Greeting then says "Harsh is not available right now, so your call is being redirected… We are connecting you to Prachi…", and `redial` answers 200 so the second Connect rings Prachi. A missed ring in the second Connect re-dials inside it as before (the message then plays when someone answers, `start_call_playback`), so a call is never announced twice.
+- `redial` when the call is not moving on to anyone (voicemail, after hours, caller gone): it does what `voicemail` does (reminder, recording) and answers 409, and the Passthru's other exit hangs up.
+- Box ids: branch 1 `ac8848` (was `voicemail`, now `redial`) → `a7a622e` Connect → `a97905a` end / `a543435` Greeting → `ad3c54a` voicemail; other exit `a767af9` Hangup. Branch 2 `a847400` (now `redial`) → `aa471b8` Connect → `a7857ab` end / `a51f3a1` Greeting → `a1b6138` voicemail; other exit `a506ef8` Hangup. Saved and checked 2026-12-01.
+- Not covered: a redirected call that is later transferred on the same call (the new Connects' "end" Passthrus have no Greeting/Connect after them, so the caller is not put through; the call-back transfer still works). A missed ring after a same-call transfer still re-dials silently.
+- Turn off: remove `EXOTEL_ANNOUNCE_REDIRECT` in Vercel and redeploy. The boxes can stay: with it off, `redial` behaves like `voicemail`.
+
 - The "Record this call?" checkbox of the new Connects is hidden in "configure via URL" mode; recording comes from TeleCRM's Connect answer (`record: true`).
 
 Notes:
