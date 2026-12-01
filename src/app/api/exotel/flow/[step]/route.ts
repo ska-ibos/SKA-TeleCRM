@@ -60,7 +60,10 @@ const handle = api<Ctx>(async (req, routeCtx) => {
   const p = Flow.readParams(raw);
   const store = await getStore();
   const ctx = { store, provider, now: new Date() };
+  const started = Date.now();
 
+  // every step is logged with its time (2026-12-01): a step that hangs or is slow shows up in the
+  // Vercel logs with the call id (no secrets: the token was removed above)
   return withProviderEventLog(store,
     { provider: provider.name, endpoint: `flow/${step}`, payload: p, eventId: null, providerCallId: p.CallSid ?? null },
     async () => {
@@ -78,6 +81,9 @@ const handle = api<Ctx>(async (req, routeCtx) => {
           return { result: r.dial ? text(JSON.stringify({ select: "dial" })) : text(JSON.stringify({ select: "ended" }), 409) };
         }
       }
+    }).finally(() => {
+      const ms = Date.now() - started;
+      (ms > 3000 ? console.warn : console.info)(`[exotel] flow/${step} ${p.CallSid ?? "-"} ${ms} ms`);
     });
 }, { limit: 1200 });
 
