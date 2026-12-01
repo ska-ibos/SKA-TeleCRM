@@ -20,4 +20,9 @@ API: `POST /api/calls/assign { call_id, assigned_to, note? }` (note at most 1000
 
 **New reminder** has **Phone to call back**: type any number (98765 43210, +91 98765 43210…), or start typing a client's name or a few digits and pick from the dropdown: the client's own numbers (when the reminder is made from a client page), matching clients, and recent callers. **Call now** dials this number first; when it is empty, it dials the reminder's call's number or the client's primary number, as before. The number shows in the reminder list and details.
 
+**Choose (2026-12-01).** Next to the box is **Choose**, which opens a panel inside the form with two tabs, each with a search box (name or 3+ digits; arrow keys and Enter work, Esc closes):
+- **Missed calls**: missed, voicemail, no-answer and busy incoming calls of the last 30 days, one row per number (newest, with "n missed calls"), only calls you may see (agents: calls that rang them; CRM desk and admins: all). Picking one fills the number **and links the reminder to that call and its client** (shown under the box; × clears it). An empty title becomes "Call back <name>".
+- **Clients**: every client's numbers, A to Z, with company and label. Picking one fills the number and links the client.
+You can still type any number by hand. API: `GET /api/phones?source=missed|clients&q=` (`pickPhones`, at most 50 rows). Code: `PhonePicker.tsx`. Tests: `tests/integration/phone-picker.test.ts`.
+
 Validation: the same phone rules as everywhere (`phoneSchema`, stored as +91…); the database also checks the E.164 form (`tc_reminders_phone_e164`). Suggestions: `GET /api/phones?q=&client_id=` (`src/lib/services/phone-suggest.service.ts`, at most 20).
