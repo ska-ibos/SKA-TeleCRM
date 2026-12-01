@@ -19,13 +19,13 @@ import type { EngineCtx } from "../routing/routing.engine";
  */
 const ENDED = new Set(["completed", "no-answer", "busy", "failed", "canceled"]);
 
-export async function closeEndedCalls(ctx: EngineCtx, opts: { minAgeMs?: number; limit?: number } = {}) {
+export async function closeEndedCalls(ctx: EngineCtx, opts: { minAgeMs?: number; limit?: number; ids?: string[] } = {}) {
   const lookup = ctx.provider.callStatus?.bind(ctx.provider);
   if (!lookup || ctx.provider.isSimulation) return { checked: 0, closed: 0 };
   const cutoff = ctx.now.getTime() - (opts.minAgeMs ?? 2 * 60_000);
   const open = (await ctx.store.list<Call>("calls", {
     eq: { provider: ctx.provider.name }, order: { column: "started_at", ascending: false }, limit: 200,
-  })).filter((c) => !c.ended_at && c.provider_call_id && new Date(c.started_at).getTime() < cutoff).slice(0, opts.limit ?? 20);
+  })).filter((c) => !c.ended_at && c.provider_call_id && new Date(c.started_at).getTime() < cutoff && (!opts.ids || opts.ids.includes(c.id))).slice(0, opts.limit ?? 20);
 
   let closed = 0;
   const errors: string[] = [];
@@ -54,4 +54,26 @@ export async function closeEndedCalls(ctx: EngineCtx, opts: { minAgeMs?: number;
     }
   }
   return { checked: open.length, closed, ...(errors.length ? { errors: errors.slice(0, 5) } : {}) };
+}
+
+/**
+ * While someone is looking at a live call (dashboard "On a call now", call page, live list), ask
+ * Exotel whether it has ended, so the Transfer box disappears within seconds when the caller hangs
+ * up first (2026-12-01). Before, Exotel reported nothing and the call looked live until the
+ * 2-minute job closed it. At most one lookup per call every 10 s (per server instance), only for
+ * open calls at least 15 s old; errors are ignored (the 2-minute job still runs).
+ */
+const lastLook = new Map<string, number>();
+export function forgetLookups() { lastLook.clear(); }
+export async function refreshIfEnded(ctx: EngineCtx, calls: Pick<Call, "id" | "ended_at" | "provider" | "provider_call_id" | "started_at">[]) {
+  if (!ctx.provider.callStatus || ctx.provider.isSimulation) return 0;
+  const now = ctx.now.getTime();
+  const due = calls.filter((c) => !c.ended_at && c.provider === ctx.provider.name && c.provider_call_id
+    && now - new Date(c.started_at).getTime() >= 15_000 && now - (lastLook.get(c.id) ?? 0) >= 10_000).slice(0, 5);
+  if (!due.length) return 0;
+  for (const c of due) lastLook.set(c.id, now);
+  if (lastLook.size > 500) for (const [k, t] of lastLook) if (now - t > 60_000) lastLook.delete(k);
+  try {
+    return (await closeEndedCalls(ctx, { minAgeMs: 15_000, ids: due.map((c) => c.id), limit: 5 })).closed;
+  } catch { return 0; }
 }

@@ -27,6 +27,9 @@ export function Sidebar({ open, onNavigate }: { open: boolean; onNavigate: () =>
   // open calls assigned to me (2026-11-30), refreshed every 30 s
   const assigned = useApi<{ id: string }[]>(`/api/calls/assigned?box=to_me&status=open`, 30_000);
   const openAssigned = assigned.data?.length ?? 0;
+  // calls I assigned that were completed and I have not seen yet (2026-12-01)
+  const done = useApi<{ id: string }[]>(`/api/calls/assigned?box=by_me&unseen=1`, 30_000);
+  const doneUnseen = done.data?.length ?? 0;
   const groups = [...new Set(NAV.filter((n) => !n.perm || can(n.perm)).map((n) => n.group))];
   return (
     <aside className={cx("fixed inset-y-0 left-0 z-40 flex w-64 transform flex-col bg-brand-950 text-white transition-transform duration-300 ease-soft lg:translate-x-0", open ? "translate-x-0 shadow-pop" : "-translate-x-full")}>
@@ -56,6 +59,9 @@ export function Sidebar({ open, onNavigate }: { open: boolean; onNavigate: () =>
                   )}
                   {n.href === "/assigned" && openAssigned > 0 && (
                     <span className="ml-auto rounded-full bg-brass-400 px-2 py-0.5 text-[11px] font-bold tabular-nums text-brand-950" aria-label={`${openAssigned} open`}>{openAssigned > 99 ? "99+" : openAssigned}</span>
+                  )}
+                  {n.href === "/assigned" && doneUnseen > 0 && (
+                    <span className={`${openAssigned > 0 ? "" : "ml-auto "}rounded-full bg-emerald-500 px-2 py-0.5 text-[11px] font-bold tabular-nums text-white`} title="Completed by your colleague" aria-label={`${doneUnseen} completed`}>✓ {doneUnseen > 99 ? "99+" : doneUnseen}</span>
                   )}
                 </Link>
               );

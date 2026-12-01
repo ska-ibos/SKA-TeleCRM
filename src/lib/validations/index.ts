@@ -245,6 +245,8 @@ export const callAssignSchema = z.object({
   note: optionalText(1000),
 });
 export const callAssignUpdateSchema = z.object({ id: uuid, status: z.enum(["open", "done"]) });
+/** The assigner saw these "completed" notices (2026-12-01). */
+export const callAssignSeenSchema = z.object({ ids: z.array(uuid).min(1, "Nothing to mark").max(100, "At most 100 at a time") });
 
 export const callbackTransferSchema = z.object({
   call_id: uuid, to_member_id: uuid, department_id: uuid.optional().nullable(),

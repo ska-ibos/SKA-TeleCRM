@@ -40,8 +40,11 @@ export async function updateAssignment(store: Store, user: SessionUser, input: {
   const mayChange = STAFF.includes(user.role) || (!!user.memberId && (a.assigned_to === user.memberId || a.assigned_by === user.memberId));
   if (!mayChange) throw forbidden("Only the person it is assigned to, who assigned it, or a manager can change it");
   if (a.status === input.status) return a;
+  const now = new Date().toISOString();
+  // the assigner is told when it is done (2026-12-01), unless they marked it done themselves
   const row = await store.update<CallAssignment>("call_assignments", a.id, {
-    status: input.status, done_at: input.status === "done" ? new Date().toISOString() : null,
+    status: input.status, done_at: input.status === "done" ? now : null,
+    done_seen_at: input.status === "done" && !!a.assigned_by && a.assigned_by === user.memberId ? now : null,
   });
   await audit(store, user.memberId, input.status === "done" ? "assignment_done" : "assignment_reopened", "call", a.call_id, { assignment_id: a.id });
   return row;
@@ -68,7 +71,7 @@ export async function assignmentsForCall(store: Store, callId: string) {
  * The Assigned calls list. `box`: to_me (default), by_me, or all (admins, CRM desk, managers).
  * Each row carries a short summary of its call, so the list needs no second request.
  */
-export async function listAssignments(store: Store, user: SessionUser, f: { box?: "to_me" | "by_me" | "all"; status?: "open" | "done" } = {}) {
+export async function listAssignments(store: Store, user: SessionUser, f: { box?: "to_me" | "by_me" | "all"; status?: "open" | "done"; unseen?: boolean } = {}) {
   const box = f.box ?? "to_me";
   if (box === "all" && !STAFF.includes(user.role)) throw forbidden("Only admins, the CRM desk and managers can see all assignments");
   if (box !== "all" && !user.memberId) return [];
@@ -76,6 +79,7 @@ export async function listAssignments(store: Store, user: SessionUser, f: { box?
   if (box === "to_me") eq.assigned_to = user.memberId;
   if (box === "by_me") eq.assigned_by = user.memberId;
   if (f.status) eq.status = f.status;
+  if (f.unseen) { eq.status = "done"; eq.done_seen_at = null; } // completed, notice not seen yet
   const rows = (await store.list<CallAssignment>("call_assignments", { eq, limit: 500 })).sort((a, b) => b.created_at.localeCompare(a.created_at));
   if (!rows.length) return [];
   const [calls, clients, recs, n] = await Promise.all([
@@ -98,4 +102,17 @@ export async function listAssignments(store: Store, user: SessionUser, f: { box?
       } : null,
     };
   });
+}
+
+/**
+ * The assigner saw the "completed" notice (2026-12-01). Only their own completed assignments are
+ * marked; other ids are ignored. Returns how many were marked.
+ */
+export async function markAssignmentsSeen(store: Store, user: SessionUser, ids: string[]) {
+  if (!user.memberId || !ids.length) return { marked: 0 };
+  const rows = await store.list<CallAssignment>("call_assignments", { in: { id: ids }, eq: { assigned_by: user.memberId, status: "done" } });
+  const now = new Date().toISOString();
+  let marked = 0;
+  for (const r of rows) if (!r.done_seen_at) { await store.update("call_assignments", r.id, { done_seen_at: now }); marked++; }
+  return { marked };
 }

@@ -160,6 +160,9 @@ Exotel's message, and the agent sees the reason.
 
 ## 3b. Calls whose end is never reported (2026-11-30)
 
+**Transfer disappears within seconds (2026-12-01).** When the caller hangs up first, Exotel calls none of our URLs, so the call looked live (with **Transfer**) until the 2-minute job closed it. Now, while someone has a live call open (dashboard *On a call now*, the call page, the live-calls list), `/api/calls` asks Exotel about that call (`refreshIfEnded` in `stale-calls.service.ts`: open calls at least 15 s old, at most one lookup per call every 10 s) and closes it the normal way when Exotel says it ended. Transfer then goes away on the next refresh (5 s on the dashboard). Tests: `tests/integration/stale-calls.test.ts`.
+
+
 Exotel calls the flow's `end` / `voicemail` step only when the flow reaches it. If the caller hangs up while an agent's phone rings, nothing arrives, and the call stayed *connecting*: the agent's pop-up kept saying "You are getting a call" and no missed-call reminder was made.
 - **Pop-up:** shows a call only for `RING_WINDOW_MS` (75 s) after its current ring started. `liveCalls` adds `ringing_since` (the call session's `updated_at` while dialing, which changes on every ring, including hold-queue re-rings).
 - **Background check:** every background-job run (3 min, `src/lib/jobs/background.ts`) calls `closeEndedCalls` (`src/lib/services/stale-calls.service.ts`). For open Exotel calls older than 2 minutes it reads `GET https://<subdomain>/v1/Accounts/<sid>/Calls/<CallSid>.json` and, when Exotel says the call ended (completed, no-answer, busy, failed, canceled): an inbound call with a recording was answered by the rung agent; without a recording it is missed with a callback reminder; an outbound call gets the normal end handling. Calls in progress are left alone; Exotel errors are retried next run.

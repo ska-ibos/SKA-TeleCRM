@@ -120,3 +120,35 @@ describe("assigning a call", () => {
     expect(callAssignSchema.parse({ call_id: id, assigned_to: id, note: "" }).note).toBeNull();
   });
 });
+
+describe("the assigner is told when an assigned call is completed (2026-12-01)", () => {
+  it("Sneha completes it: Hiren gets a notice until he has seen it; reopened and done again: notice again", async () => {
+    const { markAssignmentsSeen } = await import("@/lib/services/call-assignment.service");
+    const { callAssignSeenSchema } = await import("@/lib/validations");
+    const t = await setup();
+    const call = await hirensCall(t);
+    const hiren = userOf(t, "Hiren"), sneha = userOf(t, "Sneha");
+    const a = await assignCall(t.store, hiren, await scopeFor(t.store, hiren), { call_id: call.id, assigned_to: sneha.memberId!, note: "Send the challan" });
+    expect(await listAssignments(t.store, hiren, { box: "by_me", unseen: true })).toEqual([]);
+    await updateAssignment(t.store, sneha, { id: a.id, status: "done" });
+    const notice = await listAssignments(t.store, hiren, { box: "by_me", unseen: true });
+    expect(notice).toHaveLength(1);
+    expect(notice[0]).toMatchObject({ assigned_to_name: "Sneha", note: "Send the challan", status: "done" });
+    // only Hiren can mark his notice seen
+    expect(await markAssignmentsSeen(t.store, sneha, [a.id])).toEqual({ marked: 0 });
+    expect(await markAssignmentsSeen(t.store, hiren, [a.id])).toEqual({ marked: 1 });
+    expect(await listAssignments(t.store, hiren, { box: "by_me", unseen: true })).toEqual([]);
+    // reopened and done again: told again
+    await updateAssignment(t.store, sneha, { id: a.id, status: "open" });
+    await updateAssignment(t.store, sneha, { id: a.id, status: "done" });
+    expect(await listAssignments(t.store, hiren, { box: "by_me", unseen: true })).toHaveLength(1);
+    // Hiren marks it done himself: no notice to himself
+    await updateAssignment(t.store, hiren, { id: a.id, status: "open" });
+    await updateAssignment(t.store, hiren, { id: a.id, status: "done" });
+    expect(await listAssignments(t.store, hiren, { box: "by_me", unseen: true })).toEqual([]);
+    // validation
+    expect(callAssignSeenSchema.safeParse({ ids: [] }).success).toBe(false);
+    expect(callAssignSeenSchema.safeParse({ ids: ["x"] }).success).toBe(false);
+    expect(callAssignSeenSchema.safeParse({ ids: Array(101).fill(a.id) }).success).toBe(false);
+  });
+});

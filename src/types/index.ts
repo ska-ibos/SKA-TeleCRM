@@ -64,6 +64,8 @@ export interface CallTransfer {
 export interface CallAssignment {
   id: string; call_id: string; assigned_to: string; assigned_by: string | null; note: string | null;
   status: "open" | "done"; done_at: string | null; created_at: string; updated_at?: string;
+  /** when the person who assigned it saw the "completed" notice (2026-12-01); null = not yet */
+  done_seen_at?: string | null;
 }
 export interface Note { id: string; client_id: string | null; call_id: string | null; author_id: string | null; body: string; created_at: string }
 export interface Tag { id: string; name: string; color: string; created_at: string }

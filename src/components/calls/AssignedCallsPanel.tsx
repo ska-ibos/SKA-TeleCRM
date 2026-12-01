@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ArrowDownLeft, ArrowUpRight, Check, FileText, Mic, RotateCcw } from "lucide-react";
 import { Avatar, Badge, Button, Card, Empty, ErrorBox, Loading, Pagination, cx, enter, statusTone, useToast } from "../common/ui";
 import { apiFetch, useApi } from "@/hooks/useApi";
@@ -9,6 +9,7 @@ import { useUser } from "../layout/UserContext";
 import { formatPhone } from "@/lib/utils/phone";
 import { fmtDateTime, fmtDuration } from "@/lib/utils/date";
 import type { listAssignments } from "@/lib/services/call-assignment.service";
+import { CallMedia } from "./CallMedia";
 
 type Row = Awaited<ReturnType<typeof listAssignments>>[number];
 type Box = "to_me" | "by_me" | "all";
@@ -20,6 +21,14 @@ export function AssignedCallsPanel({ box }: { box: Box }) {
   const [status, setStatus] = useState<"open" | "done" | "">("open");
   const q = useApi<Row[]>(`/api/calls/assigned?box=${box}${status ? `&status=${status}` : ""}`, 30_000);
   const pg = usePagination(q.data ?? [], { pageSize: 10, resetKey: `${box}-${status}` });
+
+  // opening "Assigned by me" counts as seeing the "completed" notices shown there (2026-12-01)
+  const unseen = box === "by_me" ? (q.data ?? []).filter((a) => a.status === "done" && !a.done_seen_at).map((a) => a.id) : [];
+  const unseenKey = unseen.join(",");
+  useEffect(() => {
+    if (!unseenKey) return;
+    void apiFetch("/api/calls/assigned", { method: "POST", body: { ids: unseenKey.split(",").slice(0, 100) } }).catch(() => undefined);
+  }, [unseenKey]);
 
   async function mark(id: string, s: "open" | "done") {
     try { await apiFetch("/api/calls/assigned", { method: "PATCH", body: { id, status: s } }); toast.success(s === "done" ? "Marked done" : "Opened again"); q.reload(); }
@@ -53,7 +62,8 @@ export function AssignedCallsPanel({ box }: { box: Box }) {
                       <p className="flex flex-wrap items-center gap-2">
                         <b className="font-semibold">{c?.client_name ?? "Unknown caller"}</b>
                         {c && <span className="font-mono text-xs text-slate-500">{formatPhone(c.number)}</span>}
-                        <Badge tone={a.status === "open" ? "amber" : "green"}>{a.status}</Badge>
+                        <Badge tone={a.status === "open" ? "amber" : "green"}>{a.status === "done" ? "completed" : a.status}</Badge>
+                        {box === "by_me" && a.status === "done" && !a.done_seen_at && <Badge tone="green">new</Badge>}
                       </p>
                       <p className="mt-0.5 text-xs text-slate-500">
                         {c ? <>{fmtDateTime(c.started_at)} · {fmtDuration(c.duration_sec)} · {c.agent_name ?? "no agent"} · </> : null}
@@ -70,10 +80,12 @@ export function AssignedCallsPanel({ box }: { box: Box }) {
                       {c && (
                         <p className="mt-2 flex flex-wrap items-center gap-2 text-xs">
                           {c.status && <Badge tone={statusTone(c.status)}>{c.status.replace("_", " ")}</Badge>}
-                          {c.recordings > 0 && <span className="inline-flex items-center gap-1 text-slate-600"><Mic className="h-3.5 w-3.5" />{c.recordings} recording{c.recordings > 1 ? "s" : ""}</span>}
-                          {c.transcripts > 0 && <span className="inline-flex items-center gap-1 text-slate-600"><FileText className="h-3.5 w-3.5" />transcript</span>}
+                          {!c.recordings && <span className="inline-flex items-center gap-1 text-slate-400"><Mic className="h-3.5 w-3.5" />no recording</span>}
+                          {a.status === "done" && a.done_at && <span className="inline-flex items-center gap-1 text-emerald-700"><FileText className="h-3.5 w-3.5" />completed {fmtDateTime(a.done_at)}</span>}
                         </p>
                       )}
+                      {/* listen and read right here (2026-12-01) */}
+                      {c && <CallMedia callId={c.id} recordings={c.recordings} transcripts={c.transcripts} />}
                     </div>
                     <div className="flex shrink-0 flex-wrap gap-2">
                       {c && <Link href={`/calls/${c.id}`} className="inline-flex items-center gap-1.5 rounded-xl bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-brand-700">Open call</Link>}

@@ -6,6 +6,7 @@ import { UserProvider } from "./UserContext";
 import { Sidebar } from "./Sidebar";
 import { Header } from "./Header";
 import { IncomingCallScreen } from "../calls/IncomingCallScreen";
+import { AssignmentDoneNotice } from "../calls/AssignmentDoneNotice";
 import { LiveRemindersProvider } from "../reminders/LiveReminders";
 
 export function DashboardLayout({ user, children }: { user: SessionUser; children: ReactNode }) {
@@ -21,6 +22,7 @@ export function DashboardLayout({ user, children }: { user: SessionUser; childre
           <main className="mx-auto max-w-[88rem] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">{children}</main>
         </div>
         <IncomingCallScreen />
+        <AssignmentDoneNotice />
         </LiveRemindersProvider>
       </ToastProvider>
     </UserProvider>
