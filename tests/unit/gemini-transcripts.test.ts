@@ -61,6 +61,11 @@ describe("transcribe with Gemini", () => {
     expect(net.sent).toHaveLength(1);
     net = fakeGemini(HINDI, { down: Object.fromEntries(GEMINI_FALLBACKS.map((m) => [m, 503])) });
     await expect(transcribe(audio, "audio/mpeg", "r.mp3", CFG, net.fetchImpl)).rejects.toThrow(/busy/);
+    // 2026-12-01: a used-up free-tier quota (429) on one model moves on too; on the last one it is reported
+    net = fakeGemini(HINDI, { down: { "gemini-3.5-flash": 429 } });
+    expect((await transcribe(audio, "audio/mpeg", "r.mp3", CFG, net.fetchImpl)).text).toContain("Namaste");
+    net = fakeGemini(HINDI, { down: Object.fromEntries(GEMINI_FALLBACKS.map((m) => [m, 429])) });
+    await expect(transcribe(audio, "audio/mpeg", "r.mp3", CFG, net.fetchImpl)).rejects.toThrow(/free-tier limit/);
   });
   it("'both': one request, key in the header only, MP3 sent inline; as spoken + English", async () => {
     const net = fakeGemini(HINDI);

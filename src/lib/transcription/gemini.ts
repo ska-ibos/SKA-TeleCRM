@@ -13,7 +13,7 @@ const API = "https://generativelanguage.googleapis.com/v1beta/models";
 /**
  * Google retires models for new keys (gemini-2.5-flash returned 404 "no longer available to new
  * users" on 2026-11-28) and busy models return 503. Without GEMINI_MODEL these are tried in order;
- * a 404 or 503 moves on to the next one. Checked against a real key on 2026-11-28.
+ * a 404, 503 or 429 (each model has its own free-tier quota, 2026-12-01) moves on to the next one. Checked against a real key on 2026-11-28.
  */
 export const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash";
 export const GEMINI_FALLBACKS = [DEFAULT_GEMINI_MODEL, "gemini-3.8-flash", "gemini-flash-latest"];
@@ -111,7 +111,7 @@ export async function transcribeWithGemini(audio: Buffer, type: string, cfg: Tra
     });
     if (res.ok) break;
     const last = i === models.length - 1;
-    if ((res.status === 404 || res.status === 503) && !last) { await res.body?.cancel().catch(() => {}); continue; }
+    if ((res.status === 404 || res.status === 503 || res.status === 429) && !last) { await res.body?.cancel().catch(() => {}); continue; }
     throw geminiError(res.status, await res.text().catch(() => ""), model);
   }
   const answer = (await res!.json()) as { candidates?: { content?: { parts?: { text?: string }[] }; finishReason?: string }[]; promptFeedback?: { blockReason?: string } };

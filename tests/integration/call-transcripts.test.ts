@@ -157,16 +157,22 @@ describe("transcribing a recording", () => {
     expect((await transcribeRecording(t.store, t.rec.id, { cfg: CFG, drive: null, fetchImpl: net.fetchImpl })).status).toBe("done");
   });
 
-  it("a failure is kept with its reason and retried by the batch job, at most 5 times; 'Try again' always works", async () => {
+  it("a failure is kept with its reason and retried by the batch job with growing waits, at most 8 times; 'Try again' always works", async () => {
     const t = await withRecording();
     const notReady = fakeNet({ exotel: 404 });
-    const r = await transcribeRecording(t.store, t.rec.id, { cfg: CFG, drive: null, fetchImpl: notReady.fetchImpl });
+    let now = new Date();
+    const r = await transcribeRecording(t.store, t.rec.id, { cfg: CFG, drive: null, fetchImpl: notReady.fetchImpl, now });
     expect(r).toMatchObject({ status: "failed", reason: expect.stringMatching(/HTTP 404.*not be ready/) });
     expect(await t.get()).toMatchObject({ transcript_status: "failed", transcript_attempts: 1 });
 
-    for (let i = 1; i < MAX_TRANSCRIPT_ATTEMPTS; i++) await transcribeRecordings(t.store, { cfg: CFG, drive: null, fetchImpl: notReady.fetchImpl });
+    // 2026-12-01: not retried straight away (a free-tier limit needs time), only after a wait
+    expect(await transcribeRecordings(t.store, { cfg: CFG, drive: null, fetchImpl: notReady.fetchImpl, now: new Date(now.getTime() + 60_000) })).toMatchObject({ checked: 0 });
+    for (let i = 1; i < MAX_TRANSCRIPT_ATTEMPTS; i++) {
+      now = new Date(now.getTime() + 25 * 3600_000); // a day later: always due
+      await transcribeRecordings(t.store, { cfg: CFG, drive: null, fetchImpl: notReady.fetchImpl, now });
+    }
     expect((await t.get()).transcript_attempts).toBe(MAX_TRANSCRIPT_ATTEMPTS);
-    expect(await transcribeRecordings(t.store, { cfg: CFG, drive: null, fetchImpl: notReady.fetchImpl })).toMatchObject({ checked: 0 });
+    expect(await transcribeRecordings(t.store, { cfg: CFG, drive: null, fetchImpl: notReady.fetchImpl, now: new Date(now.getTime() + 99 * 3600_000) })).toMatchObject({ checked: 0 });
 
     const ok = fakeNet();
     expect((await transcribeRecording(t.store, t.rec.id, { cfg: CFG, drive: null, fetchImpl: ok.fetchImpl, retry: true })).status).toBe("done");
@@ -213,5 +219,22 @@ describe("transcript on the call page and on Drive", () => {
     expect(transcribeSchema.safeParse({ recording_id: "6f1c2a4e-8a52-4a8e-9a4b-2b7d6f0c1a11", retry: true }).success).toBe(true);
     expect(transcribeSchema.safeParse({ recording_id: "abc" }).success).toBe(false);
     expect(transcribeSchema.safeParse({ recording_id: "6f1c2a4e-8a52-4a8e-9a4b-2b7d6f0c1a11", retry: "yes" }).success).toBe(false);
+  });
+});
+
+describe("transcript retry waits (2026-12-01)", () => {
+  it("waits longer after each failure and stops after the last try", async () => {
+    const { transcriptRetryDue } = await import("@/lib/services/recording.service");
+    const at = new Date("2026-12-01T10:00:00Z");
+    const after = (min: number) => new Date(at.getTime() + min * 60_000);
+    const r = (n: number) => ({ transcript_attempts: n, transcript_updated_at: at.toISOString() });
+    expect(transcriptRetryDue(r(1), after(1))).toBe(false);
+    expect(transcriptRetryDue(r(1), after(2))).toBe(true);
+    expect(transcriptRetryDue(r(3), after(29))).toBe(false);
+    expect(transcriptRetryDue(r(3), after(60))).toBe(true);
+    expect(transcriptRetryDue(r(7), after(719))).toBe(false);
+    expect(transcriptRetryDue(r(7), after(720))).toBe(true);
+    expect(transcriptRetryDue(r(8), after(99_999))).toBe(false);
+    expect(transcriptRetryDue({ transcript_attempts: 2, transcript_updated_at: null }, at)).toBe(true);
   });
 });

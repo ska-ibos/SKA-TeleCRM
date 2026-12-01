@@ -163,7 +163,20 @@ export async function archiveRecordings(store: Store, opts: { limit?: number; id
 /* ---------------- transcripts (Groq Whisper or Google Gemini, 2026-11-27, docs/call-transcripts.md) ---------------- */
 
 /** Automatic retries stop after this many failures; "Try again" on the call page always works. */
-export const MAX_TRANSCRIPT_ATTEMPTS = 5;
+export const MAX_TRANSCRIPT_ATTEMPTS = 8;
+/**
+ * Wait before the next automatic try, by failures so far (2026-12-01). Before this the job (every
+ * 2 minutes) used all tries within about 10 minutes, so a free-tier limit or a slow answer from
+ * Gemini left the call without a transcript for good. Now the 8 tries spread over about 22 hours.
+ */
+const RETRY_AFTER_MIN = [0, 2, 10, 30, 60, 180, 360, 720];
+export function transcriptRetryDue(r: Pick<Recording, "transcript_attempts" | "transcript_updated_at">, now: Date): boolean {
+  const n = r.transcript_attempts ?? 0;
+  if (n >= MAX_TRANSCRIPT_ATTEMPTS) return false;
+  if (!r.transcript_updated_at) return true;
+  const wait = RETRY_AFTER_MIN[Math.min(n, RETRY_AFTER_MIN.length - 1)] * 60_000;
+  return now.getTime() - new Date(r.transcript_updated_at).getTime() >= wait;
+}
 /** A "working" claim older than this is treated as a crashed run and may be taken over. */
 const STALE_CLAIM_MS = 10 * 60_000;
 
@@ -251,7 +264,7 @@ export async function transcribeRecording(store: Store, recordingId: string, opt
     const msg = (e as Error).message.slice(0, 500);
     console.error("[transcripts] failed", r.id, msg);
     await store.update("recordings", r.id, {
-      transcript_status: "failed", transcript_error: msg, transcript_attempts: (r.transcript_attempts ?? 0) + 1, transcript_updated_at: new Date().toISOString(),
+      transcript_status: "failed", transcript_error: msg, transcript_attempts: (r.transcript_attempts ?? 0) + 1, transcript_updated_at: (opts.now ?? new Date()).toISOString(),
     });
     return { status: "failed" as const, reason: msg };
   }
@@ -272,15 +285,16 @@ export async function transcribeRecordings(store: Store, opts: Omit<TranscribeOp
   if (!cfg) return { done: 0, failed: 0, skipped: "GROQ_API_KEY not set" };
   const drive = opts.drive === undefined ? getDrive() : opts.drive;
   const all = await store.list<Recording>("recordings", { order: { column: "created_at" }, limit: 1000 });
+  const now = opts.now ?? new Date();
   const todo = all.filter((r) => {
     const s = r.transcript_status ?? null;
     if (s === "done") return !!drive && !r.transcript_drive_path;
-    if (s === "failed") return (r.transcript_attempts ?? 0) < MAX_TRANSCRIPT_ATTEMPTS;
+    if (s === "failed") return transcriptRetryDue(r, now);
     return !!(r.storage_path || r.provider_url);
   }).slice(0, opts.limit ?? 5);
   let done = 0, failed = 0;
   for (const r of todo) {
-    const res = await transcribeRecording(store, r.id, { ...opts, cfg, drive }).catch((e) => ({ status: "failed" as const, reason: (e as Error).message }));
+    const res = await transcribeRecording(store, r.id, { ...opts, cfg, drive, now }).catch((e) => ({ status: "failed" as const, reason: (e as Error).message }));
     if (res.status === "done") done++; else if (res.status === "failed") failed++;
   }
   return { done, failed, checked: todo.length };
