@@ -5,6 +5,7 @@ import { getStore } from "@/lib/data/store";
 import { assertWebhook } from "@/lib/telephony/webhook";
 import { withProviderEventLog } from "@/lib/services/provider-event.service";
 import * as Flow from "@/lib/telephony/exotel.flow";
+import { speakable } from "@/lib/utils/speech";
 
 /**
  * Exotel call-flow applet URLs (see docs/exotel-integration.md for the flow to build):
@@ -69,7 +70,7 @@ const handle = api<Ctx>(async (req, routeCtx) => {
         }
         case "gather": return { result: json(await Flow.gather(ctx, p)) };
         case "connect": return { result: json(await Flow.connect(ctx, p)) };
-        case "prompt": return { result: text(await Flow.prompt(ctx, p)) };
+        case "prompt": return { result: text(speakable(await Flow.prompt(ctx, p))) };
       }
     });
 }, { limit: 1200 });

@@ -84,8 +84,13 @@ export async function currentStep(ctx: EngineCtx, callId: string): Promise<Route
       if (s.context.handover?.started && target && target.id === s.context.handover.toMemberId) {
         return { ...base, action: "dial", prompt: transferPrompt(target.full_name, callLanguage(cfg.prompts, s.context.language)) };
       }
-      const next = s.context.hold ? P.hold?.trim() || undefined : connectingPrompt(P.connecting, target);
-      const said = [redirectPrompt(P.redirecting, s.context.redirectedFrom), next].filter(Boolean).join(" ");
+      // redirected to someone without an extension: still name who the call goes to (2026-12-01)
+      // (only together with the redirect message: an empty message in Settings keeps it quiet)
+      const lang = callLanguage(cfg.prompts, s.context.language);
+      const redirected = redirectPrompt(P.redirecting, s.context.redirectedFrom);
+      const next = s.context.hold ? P.hold?.trim() || undefined
+        : connectingPrompt(P.connecting, target) ?? (redirected && target ? connectingTo(target.full_name, lang) : undefined);
+      const said = [redirected, next].filter(Boolean).join(" ");
       return { ...base, action: "dial", prompt: said || undefined };
     }
     case "connected": return { ...base, action: "connected" };
@@ -117,6 +122,21 @@ export function transferPrompt(name: string, lang: "hi" | "en"): string {
   return lang === "hi"
     ? `Kripya line par bane rahiye. Aapko ${name} se joda ja raha hai.`
     : `Please stay on the line. We are connecting you to ${name}.`;
+}
+
+/** "We are connecting you to Prachi." (2026-12-01) */
+export const connectingTo = (name: string, lang: "hi" | "en") =>
+  lang === "hi" ? `Aapko ${name} se joda ja raha hai.` : `We are connecting you to ${name}.`;
+
+/**
+ * Said when the ringing agent did not pick up and the call moves on to the next person, inside
+ * the same Connect (Exotel re-fetches the numbers, so no Greeting plays in between): played as
+ * the Connect's start_call_playback when the next person answers (2026-12-01).
+ */
+export function redirectAnnouncement(from: string | null | undefined, to: string | null, lang: "hi" | "en"): string {
+  const who = to ?? (lang === "hi" ? "hamari team" : "our team");
+  if (lang === "hi") return `${from ? `${from} abhi call nahi le paaye. ` : ""}Aapki call ${who} ko transfer ki ja rahi hai.`;
+  return `${from ? `${from} could not take the call. ` : ""}Your call is being transferred to ${who}.`;
 }
 
 export function connectingPrompt(template: string | undefined, agent: Pick<TeamMember, "full_name" | "extension"> | null): string | undefined {
@@ -439,7 +459,9 @@ export async function handleDialResult(ctx: EngineCtx, callId: string, result: D
   const c = l.session.context;
   const tried = [...new Set([...(c.tried ?? []), target.id, ...(opts.rung ?? [])])];
   const names = opts.rung && opts.rung.length > 1 ? `${opts.rung.length} agents` : target.full_name;
-  return nextAfter(ctx, l, { fallback: c.fallback ?? "crm", pool: c.pool, poolDept: c.poolDept, tried }, `${names}: ${result.replace("_", " ")}`);
+  // the caller is told who did not pick up and who they are put through to next (2026-12-01)
+  const redirectedFrom = opts.rung && opts.rung.length > 1 ? undefined : target.full_name;
+  return nextAfter(ctx, l, { fallback: c.fallback ?? "crm", pool: c.pool, poolDept: c.poolDept, tried, redirectedFrom }, `${names}: ${result.replace("_", " ")}`);
 }
 
 /* ---------------- same-call transfer (2026-11-30) ---------------- */

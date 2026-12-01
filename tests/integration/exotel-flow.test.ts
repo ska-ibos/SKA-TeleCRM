@@ -94,6 +94,10 @@ describe("Exotel call flow", () => {
     // Hiren does not pick up -> Exotel re-fetches -> CRM desk
     const c2 = await Flow.connect(t.ctx(MON_11AM), t.q(s, { DialCallStatus: "no-answer", DialWhomNumber: "09811100002" }));
     expect(c2.destination.numbers).toEqual([PHONES.Jinofer]);
+    // 2026-12-01: the caller is told who missed it and who the call goes to now
+    expect(c2.start_call_playback).toEqual({ playback_to: "both", type: "text", value: "Hiren abhi call nahi le paaye. Aapki call Jinofer ko transfer ki ja rahi hai." });
+    // the first Connect of a call has no announcement
+    expect((await Flow.connect(t.ctx(MON_11AM), t.q(t.sid()))).start_call_playback).toBeUndefined();
     // CRM desk busy too -> same number again, so Exotel stops and takes "nobody answered" -> Voicemail
     const c3 = await Flow.connect(t.ctx(MON_11AM), t.q(s, { DialCallStatus: "busy", DialWhomNumber: "09811100001" }));
     expect(c3.destination.numbers).toEqual([PHONES.Jinofer]);
@@ -199,7 +203,7 @@ describe("language choice: English first (default settings)", () => {
     await Flow.start(t.ctx(MON_11AM), t.q(s));
     const g = await Flow.gather(t.ctx(MON_11AM), t.q(s));
     expect(g.gather_prompt.text).toBe(
-      "Hello Tapovan Impex! This call is being recorded. Hindi mein baat karne ke liye 0 dabaiye. Welcome to Single Key Advisory. If you know the extension of the team member you want, dial the extension followed by hash. For our CRM team, press 1. For a missed call, press 2. For FA 360, press 3. For Internal Audit, press 4. For MIS, press 5. For GST, press 6. For Income Tax, press 7. For Accounting, press 8. For ROC, press 9.");
+      "Hello Tapovan Impex! This call is being recorded. Hindi mein baat karne ke liye 0 dabaiye. Welcome to Single Key Advisory. If you know the extension of the team member you want, dial the extension followed by hash. For our CRM team, press 1. For a missed call, press 2. For FA 360, press 3. For Internal Audit, press 4. For M I S, press 5. For GST, press 6. For Income Tax, press 7. For Accounting, press 8. For R O C, press 9."); // short forms spelled out for the phone voice (2026-12-01)
     expect(g.repeat_gather_prompt.text).toMatch(/^Sorry, we did not get a valid input. Please try again. Hindi mein baat karne ke liye 0 dabaiye./);
     // no 0: the call stays in English
     await Flow.input(t.ctx(MON_11AM), t.q(s, { digits: "99" }));

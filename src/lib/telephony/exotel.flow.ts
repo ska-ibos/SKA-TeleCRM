@@ -5,6 +5,7 @@ import { loadRoutingConfig } from "../routing/department.service";
 import { callLanguage, promptsFor, type HoldQueue } from "../constants";
 import * as Engine from "../routing/routing.engine";
 import { holdToneUrl } from "./hold-tone";
+import { speakable } from "../utils/speech";
 import type { EngineCtx } from "../routing/routing.engine";
 
 /**
@@ -173,7 +174,7 @@ export async function gather(ctx: EngineCtx, p: ExotelParams): Promise<GatherRes
   const step = await Engine.currentStep(ctx, call.id);
   const cfg = await loadRoutingConfig(ctx.store);
   if (session?.state === "sticky_offer") {
-    const text = step.prompt ?? "Press 1 to connect to the person who assisted you, or press 2 for the CRM desk.";
+    const text = speakable(step.prompt ?? "Press 1 to connect to the person who assisted you, or press 2 for the CRM desk.");
     return { gather_prompt: { text }, max_input_digits: 1, finish_on_key: "", input_timeout: 6, repeat_menu: GATHER.repeatMenu, repeat_gather_prompt: { text } };
   }
   const chosen = session?.context.language; // set once the caller pressed 0
@@ -190,9 +191,9 @@ export async function gather(ctx: EngineCtx, p: ExotelParams): Promise<GatherRes
     text = [welcome, P.recording_notice, menu].map((s) => s?.trim()).filter(Boolean).join(" ");
   }
   return {
-    gather_prompt: { text },
+    gather_prompt: { text: speakable(text) },
     max_input_digits: GATHER.maxDigits, finish_on_key: "#", input_timeout: GATHER.inputTimeoutSec,
-    repeat_menu: GATHER.repeatMenu, repeat_gather_prompt: { text: `${P.reprompt} ${menu}` },
+    repeat_menu: GATHER.repeatMenu, repeat_gather_prompt: { text: speakable(`${P.reprompt} ${menu}`) },
   };
 }
 
@@ -247,6 +248,8 @@ export interface ConnectResponse {
   parallel_ringing?: { activate: boolean; max_parallel_attempts: number };
   /** What the caller hears while the phone rings / while on hold (Exotel dynamic Connect, v1.0). */
   music_on_hold: { type: "default_tone" | "operator_tone" } | { type: "custom_tone"; value: string };
+  /** Spoken when the person rung answers; "both" = the caller hears it too (2026-12-01). */
+  start_call_playback?: { playback_to: "both" | "callee"; type: "text"; value: string };
 }
 
 /**
@@ -289,8 +292,17 @@ export async function connect(ctx: EngineCtx, p: ExotelParams): Promise<ConnectR
     session = await sessionOf(ctx, call.id);
   }
   let numbers: string[] = [];
+  let playback: ConnectResponse["start_call_playback"];
   if (session?.state === "dialing") {
-    numbers = (await currentGroup(ctx, call.id)).map((m) => m.phone!);
+    const group = await currentGroup(ctx, call.id);
+    numbers = group.map((m) => m.phone!);
+    // moved on after a missed ring: tell the caller who it goes to now (2026-12-01)
+    if (failure && numbers.length) {
+      const cfg = await loadRoutingConfig(ctx.store);
+      const lang = callLanguage(cfg.prompts, session.context.language);
+      const value = speakable(Engine.redirectAnnouncement(session.context.redirectedFrom, group.length === 1 ? group[0].full_name : null, lang));
+      playback = { playback_to: "both", type: "text", value };
+    }
   } else if (session?.state === "connected") {
     const agent = session.target_agent_id ? await ctx.store.get<TeamMember>("team_members", session.target_agent_id) : null;
     if (agent?.phone) numbers = [agent.phone];
@@ -309,6 +321,7 @@ export async function connect(ctx: EngineCtx, p: ExotelParams): Promise<ConnectR
     max_ringing_duration: 30, max_conversation_duration: 3600,
     music_on_hold: musicOnHold(cfg.hold_queue),
     ...(numbers.length > 1 && { parallel_ringing: { activate: true, max_parallel_attempts: numbers.length } }),
+    ...(playback && { start_call_playback: playback }),
   };
 }
 

@@ -49,8 +49,10 @@ export function IncomingCallScreen() {
 
   if (!c) return null;
   return (
-    <div className="slide-in-right fixed left-4 right-4 top-20 z-50 overflow-hidden rounded-2xl bg-white shadow-pop ring-1 ring-brand-200 sm:left-auto sm:w-96">
-      <div className="relative flex items-center justify-between overflow-hidden bg-brand-900 px-4 py-3 text-white">
+    // fits the screen on any size: header and actions stay put, the middle scrolls (2026-12-01)
+    <div role="alertdialog" aria-label={`You are getting a call from ${caller}`}
+      className="slide-in-right fixed inset-x-3 top-3 z-[60] flex max-h-[calc(100dvh-1.5rem)] flex-col overflow-hidden rounded-2xl bg-white shadow-pop ring-1 ring-brand-200 sm:inset-x-auto sm:right-4 sm:top-20 sm:max-h-[calc(100dvh-6rem)] sm:w-[26rem]">
+      <div className="relative flex shrink-0 items-center justify-between overflow-hidden bg-brand-900 px-4 py-3 text-white">
         <span className="flex items-center gap-3 text-sm font-semibold">
           <span className="relative grid h-7 w-7 place-items-center rounded-full bg-brass-300 text-brand-950">
             <span className="ping-dot absolute inset-0 rounded-full bg-brass-300" />
@@ -65,26 +67,26 @@ export function IncomingCallScreen() {
           <button onClick={() => setDismissed((d) => [...d, c.id])} aria-label="Dismiss" className="rounded-lg p-1 transition hover:bg-white/10"><X className="h-4 w-4" /></button>
         </span>
       </div>
-      <div className="space-y-3 p-4 text-sm">
-        <div className="flex items-center gap-3">
-          <Avatar name={c.client_name ?? "Unknown caller"} />
-          <div className="min-w-0">
-            <p className="truncate font-display text-lg font-medium leading-tight">{c.client_name ?? "Unknown caller"}</p>
-            <p className="font-mono text-xs text-slate-500">{formatPhone(c.from_number)}</p>
-          </div>
+      <div className="flex shrink-0 items-center gap-3 border-b border-slate-100 px-4 py-3">
+        <Avatar name={c.client_name ?? "Unknown caller"} />
+        <div className="min-w-0 flex-1">
+          <p className="break-words font-display text-lg font-medium leading-tight">{c.client_name ?? "Unknown caller"}</p>
+          <p className="font-mono text-sm text-slate-600">{formatPhone(c.from_number)}</p>
         </div>
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex shrink-0 flex-col items-end gap-1">
           {c.department_name && <Badge tone="indigo">{c.department_name}</Badge>}
-          {c.is_simulated && <Badge tone="amber">Simulation</Badge>}
+          {c.is_simulated && <Badge tone="amber">Test</Badge>}
         </div>
-        <p className="text-xs text-slate-500">{c.route_reason}</p>
-        <div className="max-h-64 overflow-y-auto border-t border-slate-100 pt-3"><CallerContext key={c.id} callId={c.id} compact /></div>
+      </div>
+      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 py-3 text-sm">
+        {c.route_reason && <p className="break-words text-xs text-slate-500">{c.route_reason}</p>}
+        <CallerContext key={c.id} callId={c.id} compact />
         <div className="border-t border-slate-100 pt-3"><CallNoteBox key={c.id} callId={c.id} clientId={c.client_id ?? null} /></div>
-        <div className="flex gap-3 border-t border-slate-100 pt-3 text-sm">
-          {c.client_id && <Link className="link" href={`/clients/${c.client_id}`}>Open client</Link>}
-          <Link className="link" href={`/calls/${c.id}`}>Call details</Link>
-          <Link className="link font-semibold" href="/dashboard#on-call">Transfer</Link>
-        </div>
+      </div>
+      <div className="grid shrink-0 grid-cols-3 gap-2 border-t border-slate-100 bg-slate-50 px-4 py-2.5 text-center text-xs font-semibold">
+        {c.client_id ? <Link className="rounded-lg px-2 py-1.5 text-brand-700 transition hover:bg-white" href={`/clients/${c.client_id}`}>Open client</Link> : <span />}
+        <Link className="rounded-lg px-2 py-1.5 text-brand-700 transition hover:bg-white" href={`/calls/${c.id}`}>Call details</Link>
+        <Link className="rounded-lg bg-brand-600 px-2 py-1.5 text-white transition hover:bg-brand-700" href="/dashboard#on-call">Transfer</Link>
       </div>
     </div>
   );

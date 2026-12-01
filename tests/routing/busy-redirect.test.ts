@@ -13,7 +13,8 @@ describe("busy / redirected announcement", () => {
     const s = await E.startInbound(t.ctx(MON_11AM), { from: t.phone });
     const r = await E.handleInput(t.ctx(MON_11AM), s.callId, "205");
     expect(r).toMatchObject({ action: "dial", agent: { name: "Jinofer" } });
-    expect(r.prompt).toBe(DEFAULT_REDIRECTING_PROMPT.replaceAll("{name}", "Komal"));
+    // then who the call goes to, even without an extension (2026-12-01)
+    expect(r.prompt).toBe(`${DEFAULT_REDIRECTING_PROMPT.replaceAll("{name}", "Komal")} Aapko Jinofer se joda ja raha hai.`);
     expect(r.trail.at(-1)).toContain("caller told Komal is not available");
   });
 

@@ -114,6 +114,10 @@ Notes:
 | `connect` | JSON: `destination.numbers` = the agent's mobile, `fetch_after_attempt: true`, `record: true`, `max_ringing_duration` 30, `music_on_hold` from Settings → Hold queue & hold music (`default_tone` / `operator_tone` / `custom_tone` + link). While the caller is on hold (nobody on the CRM desk free) each re-fetch returns the next desk member, never the same number twice in a row ([hold queue](operations-ivr.md#hold-queue-and-hold-music-2026-11-27)). The flow editor's Music on hold and "Queue the caller?" fields are ignored for this URL-configured Connect |
 | `end`, `voicemail` | `text/plain` `{"select":"ended"}` |
 
+**Spoken short forms (2026-12-01).** Every text TeleCRM gives Exotel to speak (Gather menu, Greeting, Connect announcement) goes through `speakable()` (`src/lib/utils/speech.ts`): **MIS** and **ROC** are spelled letter by letter ("M I S", "R O C"), so the voice does not read them as "miss" and "rock". Applies to greetings typed in Settings too. Add more short forms to `SPELL_OUT`.
+
+**Who the call goes to after a missed ring (2026-12-01).** When the rung agent does not pick up, Exotel re-fetches `connect` and dials the next person without playing a Greeting. That re-fetch now also returns `start_call_playback` (`playback_to: "both"`, text): "Hiren could not take the call. Your call is being transferred to Prachi." (Hindi: "… abhi call nahi le paaye. Aapki call Prachi ko transfer ki ja rahi hai."), with "our team" when several phones ring at once. Exotel plays it when the next person answers. Exotel's docs don't say exactly when "both" plays to the caller: **check on a real call**. The redirect before ringing (person asked for is Busy/Offline) now also names who the call goes to, even when that person has no extension (`connectingTo`), unless the redirect message is left empty in Settings. Same-call transfers already say "We are connecting you to …" through the Greeting.
+
 ### How the steps map to the routing engine
 
 | Exotel event | Engine |
