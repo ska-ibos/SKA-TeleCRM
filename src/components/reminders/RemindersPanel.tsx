@@ -59,7 +59,8 @@ export function RemindersPanel() {
               return (
                 <Fragment key={r.id}>
                   {header && <li className={cx("px-1 pb-1 pt-3 text-xs font-semibold uppercase tracking-wide first:pt-0", group === "Overdue" ? "text-rose-600" : "text-slate-500")}>{group}</li>}
-                  <ListRow selected={openId === r.id} onSelect={() => setOpen(r.id)} style={{ "--i": i } as React.CSSProperties} className={cx(overdue && openId !== r.id && "bg-rose-50/40")}>
+                  <ListRow selected={openId === r.id} onSelect={() => setOpen(r.id)} style={{ "--i": i } as React.CSSProperties}
+                    trailing={r.status === "pending" && (r.phone || r.client_id) ? <CallBackButton reminder={r} onPlaced={q.reload} /> : undefined} className={cx(overdue && openId !== r.id && "bg-rose-50/40")}>
                     <span className={cx("grid h-8 w-8 shrink-0 place-items-center rounded-xl", overdue ? "bg-rose-100 text-rose-600" : "bg-brand-50 text-brand-600")}>
                       {overdue ? <AlarmClock className="h-4 w-4" /> : <Bell className="h-4 w-4" />}
                     </span>

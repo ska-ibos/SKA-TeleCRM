@@ -11,6 +11,7 @@ import { CallBackButton } from "@/components/reminders/LiveReminders";
 import { formatPhone } from "@/lib/utils/phone";
 import { dueIn, fmtDateTime, timeAgo } from "@/lib/utils/date";
 import { Ext } from "@/components/common/Ext";
+import { TransferButton } from "@/components/calls/TransferDialog";
 import type { Reminder } from "@/types";
 
 type Row = Reminder & { client_name: string | null; assigned_name: string | null };
@@ -96,9 +97,9 @@ export function NowPanel({ className }: { className?: string }) {
                 const ringing = c.status === "connecting" || c.status === "queued";
                 const transferable = canCallbackTransfer(c);
                 return (
-                  <li key={c.id}>
-                    <Link href={transferable ? `/calls/${c.id}#transfer` : `/calls/${c.id}`}
-                      className={cx("card-lift flex items-center gap-3 rounded-xl border p-2.5", ringing ? "border-sky-200 bg-sky-50/40" : c.status === "answered" ? "border-emerald-200 bg-emerald-50/30" : "border-slate-100 bg-white")}>
+                  <li key={c.id} className="relative">
+                    <Link href={`/calls/${c.id}`}
+                      className={cx("card-lift flex items-center gap-3 rounded-xl border p-2.5", transferable && "pb-11", ringing ? "border-sky-200 bg-sky-50/40" : c.status === "answered" ? "border-emerald-200 bg-emerald-50/30" : "border-slate-100 bg-white")}>
                       <span className={cx("relative grid h-9 w-9 shrink-0 place-items-center rounded-full", c.status === "answered" ? "bg-emerald-50 text-emerald-700" : "bg-sky-50 text-sky-700")}>
                         {ringing && <span className="ping-dot absolute inset-0 rounded-full bg-sky-200" />}
                         <PhoneIncoming className={cx("relative h-4 w-4", ringing && "animate-ring")} />
@@ -110,9 +111,11 @@ export function NowPanel({ className }: { className?: string }) {
                       <div className="shrink-0 text-right">
                         <Badge tone={statusTone(c.status)}>{c.status === "connecting" ? `ringing ${c.agent_name}` : c.status === "queued" ? "on hold" : c.status === "answered" ? `with ${c.agent_name}` : c.status.replace("_", " ")}</Badge>
                         {(ringing || c.status === "answered") && <Ext value={c.agent_extension} />}
-                        <p className="mt-0.5 text-[11px] text-slate-500">{timeAgo(c.started_at)}{transferable && <span className="ml-1 font-semibold text-brand-700">· Transfer →</span>}</p>
+                        <p className="mt-0.5 text-[11px] text-slate-500">{timeAgo(c.started_at)}</p>
                       </div>
                     </Link>
+                    {/* outside the link: opens the Transfer pop-up right here (2026-12-02) */}
+                    {transferable && <TransferButton callId={c.id} className="absolute bottom-2.5 right-2.5" label="Transfer call" />}
                   </li>
                 );
               })}
@@ -124,7 +127,7 @@ export function NowPanel({ className }: { className?: string }) {
         {tab === "mine" && (all.loading && !all.data ? <Loading rows={3} /> : !mine.length
           ? <Quiet icon={<CheckCircle2 className="h-5 w-5" />} title="You're all caught up" hint="Your own follow-ups show here."
               action={<Link href="/reminders" className="mt-1 inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-brand-700 ring-1 ring-inset ring-brand-200 transition hover:bg-brand-50"><Plus className="h-3.5 w-3.5" />Add a reminder</Link>} />
-          : <ul className="space-y-2">{mine.map((r) => reminderRow(r, false))}</ul>)}
+          : <ul className="space-y-2">{mine.map((r) => reminderRow(r, !!(r.phone || r.client_id)))}</ul>)}
       </div>
       <div className="flex items-center justify-between border-t border-slate-100 px-3 py-2 text-xs">
         <span className="flex items-center gap-1.5 text-slate-500"><LiveDot />Updates by itself</span>

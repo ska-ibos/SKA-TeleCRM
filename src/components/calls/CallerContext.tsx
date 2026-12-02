@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { History, PhoneOutgoing, StickyNote, UserCheck } from "lucide-react";
 import { useApi } from "@/hooks/useApi";
-import { Badge, Skeleton, cx, statusTone } from "../common/ui";
+import { Avatar, Badge, Skeleton, StatusDot, cx, statusTone } from "../common/ui";
 import { Ext } from "../common/Ext";
 import { fmtDateTime, timeAgo } from "@/lib/utils/date";
 import type { CallerContext as Ctx } from "@/lib/services/context.service";
@@ -16,7 +16,7 @@ export function CallerContext({ callId, compact = false }: { callId: string; com
   if (q.error) return <p className="text-xs text-slate-500">Caller history unavailable: {q.error}</p>;
   if (!q.data) return <div className="space-y-2"><Skeleton className="h-4 w-2/3" /><Skeleton className="h-4 w-1/2" /></div>;
   const d = q.data;
-  const none = !d.stickies.length && !d.last_outbound && !d.recent_calls.length && !d.notes.length;
+  const none = !d.stickies.length && !d.last_outbound && !d.last_contact && !d.recent_calls.length && !d.notes.length;
   return (
     <div className={cx("space-y-3 text-sm", compact && "text-xs")}>
       {d.candidates.length > 0 && (
@@ -30,18 +30,28 @@ export function CallerContext({ callId, compact = false }: { callId: string; com
         </div>
       )}
 
-      <section>
-        <h4 className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500"><UserCheck className="h-3.5 w-3.5" />Spoke with recently</h4>
-        {d.stickies.length ? (
-          <ul className="space-y-1">
+      {/* Sticky agent panel (2026-12-02): who should take this caller, at a glance */}
+      <section className="rounded-xl border border-brand-100 bg-brand-50/60 p-3">
+        <h4 className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-brand-700"><UserCheck className="h-3.5 w-3.5" />Sticky agent</h4>
+        {d.last_contact ? (
+          <div className="flex items-center gap-2.5">
+            <Avatar name={d.last_contact.agent} size="sm" />
+            <div className="min-w-0 flex-1">
+              <p className="flex flex-wrap items-center gap-x-1.5 font-semibold text-slate-900">{d.last_contact.agent}<Ext value={d.last_contact.extension} />{d.last_contact.status && <StatusDot status={d.last_contact.status} />}</p>
+              <p className="text-xs text-slate-500">Last spoke with the caller {timeAgo(d.last_contact.at)}</p>
+            </div>
+          </div>
+        ) : <p className="text-xs text-slate-500">Nobody spoke with this caller in the last {d.sticky_days} days.</p>}
+        {d.stickies.length > 0 && (
+          <ul className="mt-2 space-y-1 border-t border-brand-100 pt-2">
             {d.stickies.map((s) => (
-              <li key={s.department} className="flex flex-wrap items-center gap-x-1.5">
+              <li key={s.department} className="flex flex-wrap items-center gap-x-1.5 text-xs">
                 <Badge tone="indigo">{s.ivr_key} · {s.department}</Badge><b className="font-semibold">{s.agent}</b><Ext value={s.extension} />
                 <span className="text-slate-500">until {fmtDateTime(s.expires_at)}</span>
               </li>
             ))}
           </ul>
-        ) : <p className="text-slate-500">No sticky agent in any department (none in the last days).</p>}
+        )}
       </section>
 
       {d.last_outbound && (

@@ -43,7 +43,7 @@ export const RING_MAX_MS = 60_000;
  * that a "connecting" call is either being talked on (Exotel reports nothing until the end) or
  * was abandoned without an end report, and neither should keep saying "You are getting a call".
  */
-export const RING_WINDOW_MS = 75_000;
+export const RING_WINDOW_MS = 45_000;
 
 type LiveCall = { id: string; status: string; direction: string; routed_agent_id?: string | null; started_at?: string; ringing_since?: string | null };
 /** Inbound calls ringing for this agent right now (not dismissed, rung recently), oldest pop-up first. */

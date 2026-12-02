@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { PhoneIncoming, Volume2, VolumeX, X } from "lucide-react";
+import { ArrowRightLeft, PhoneIncoming, Volume2, VolumeX, X } from "lucide-react";
 import { useLiveCalls } from "@/hooks/useLiveCalls";
 import { useUser } from "../layout/UserContext";
 import { formatPhone } from "@/lib/utils/phone";
@@ -9,6 +9,7 @@ import { notifyDesktop, ringBurst, ringingFor, RING_EVERY_MS, RING_MAX_MS } from
 import { Avatar, Badge } from "../common/ui";
 import { CallerContext } from "./CallerContext";
 import { CallNoteBox } from "./CallNoteBox";
+import { TransferDialog } from "./TransferDialog";
 
 /**
  * Screen-pop: shows the caller's CRM record when a call is ringing for the signed-in agent,
@@ -17,7 +18,9 @@ import { CallNoteBox } from "./CallNoteBox";
  */
 export function IncomingCallScreen() {
   const { user } = useUser();
-  const { data } = useLiveCalls();
+  const { data, reload } = useLiveCalls();
+  // the Transfer pop-up outlives this one (the ring window can end while the agent picks a colleague)
+  const [transferId, setTransferId] = useState<string | null>(null);
   const [dismissed, setDismissed] = useState<string[]>([]);
   const [muted, setMuted] = useState<string[]>([]);
   // re-checked every few seconds, so a ring that went stale disappears without new data
@@ -47,8 +50,21 @@ export function IncomingCallScreen() {
     return () => clearInterval(t);
   }, [c?.id, sound]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!c) return null;
+  // While it rings, ask the server (which asks Exotel) every 4 s whether the call is still on:
+  // Exotel says nothing when the caller hangs up during the ring, so the pop-up used to stay
+  // 30-60 s after the call ended (2026-12-02).
+  useEffect(() => {
+    if (!c) return;
+    const id = c.id;
+    const t = setInterval(() => { void fetch(`/api/calls?id=${id}`).then(() => reload()).catch(() => undefined); }, 4_000);
+    return () => clearInterval(t);
+  }, [c?.id, reload]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const transfer = transferId ? <TransferDialog callId={transferId} open onClose={() => setTransferId(null)} /> : null;
+  if (!c) return transfer;
   return (
+    <>
+    {transfer}
     // fits the screen on any size: header and actions stay put, the middle scrolls (2026-12-01)
     <div role="alertdialog" aria-label={`You are getting a call from ${caller}`}
       className="slide-in-right fixed inset-x-3 top-3 z-[60] flex max-h-[calc(100dvh-1.5rem)] flex-col overflow-hidden rounded-2xl bg-white shadow-pop ring-1 ring-brand-200 sm:inset-x-auto sm:right-4 sm:top-20 sm:max-h-[calc(100dvh-6rem)] sm:w-[26rem]">
@@ -86,8 +102,9 @@ export function IncomingCallScreen() {
       <div className="grid shrink-0 grid-cols-3 gap-2 border-t border-slate-100 bg-slate-50 px-4 py-2.5 text-center text-xs font-semibold">
         {c.client_id ? <Link className="rounded-lg px-2 py-1.5 text-brand-700 transition hover:bg-white" href={`/clients/${c.client_id}`}>Open client</Link> : <span />}
         <Link className="rounded-lg px-2 py-1.5 text-brand-700 transition hover:bg-white" href={`/calls/${c.id}`}>Call details</Link>
-        <Link className="rounded-lg bg-brand-600 px-2 py-1.5 text-white transition hover:bg-brand-700" href="/dashboard#on-call">Transfer</Link>
+        <button type="button" onClick={() => { setTransferId(c.id); setDismissed((d) => [...d, c.id]); }} className="inline-flex items-center justify-center gap-1 rounded-lg bg-brand-600 px-2 py-1.5 text-white transition hover:bg-brand-700"><ArrowRightLeft className="h-3.5 w-3.5" />Transfer</button>
       </div>
     </div>
+    </>
   );
 }

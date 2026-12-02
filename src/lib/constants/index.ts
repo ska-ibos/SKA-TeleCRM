@@ -17,7 +17,7 @@ export const DEPARTMENT_SEED: { key: number; name: string; kind: "crm" | "missed
 
 export interface OfficeHours { timezone: string; days: number[]; start: string; end: string }
 /** Every caller message exists in English (`<key>_en`) and Hindi (`<key>`). */
-export const PROMPT_KEYS = ["known_caller", "recording_notice", "greeting", "reprompt", "sticky_offer", "connecting", "redirecting", "hold", "voicemail", "after_hours"] as const;
+export const PROMPT_KEYS = ["known_caller", "recording_notice", "last_contact", "greeting", "reprompt", "sticky_offer", "connecting", "redirecting", "hold", "voicemail", "after_hours"] as const;
 export type PromptKey = (typeof PROMPT_KEYS)[number];
 /** While the menu plays, this key switches the call to the other language. */
 export const LANGUAGE_KEY = "0";
@@ -73,6 +73,11 @@ export function upgradePrompts<P extends Partial<Prompts>>(p: P): P {
 export const DEFAULT_KNOWN_CALLER_PROMPT = "Namaste {name} ji!";
 /** Legal notice that the call is recorded (Exotel records live calls). Empty = not spoken. */
 export const DEFAULT_RECORDING_NOTICE = "Yeh call record ki ja rahi hai.";
+/**
+ * Offered before the menu when the caller recently spoke with someone (2026-12-02).
+ * {name} = that person. 1 = ring them, 2 = the menu. Empty = not offered.
+ */
+export const DEFAULT_LAST_CONTACT_PROMPT = "Pichhli baar aapki baat {name} se hui thi. {name} se baat karne ke liye 1 dabaiye. Baaki options ke liye 2 dabaiye.";
 /** Sticky sub-menu. {department} and {name} are filled in. */
 export const DEFAULT_STICKY_PROMPT = "{department} ke liye aapki pichhli baat {name} se hui thi. {name} se baat karne ke liye 1 dabaiye, nahi toh 2 dabaiye.";
 /** Spoken before the English menu. Pressing 0 switches the call to Hindi. */
@@ -80,6 +85,7 @@ export const DEFAULT_LANGUAGE_OPTION = "Hindi mein baat karne ke liye 0 dabaiye.
 export const DEFAULT_ENGLISH_PROMPTS: PromptSet = {
   known_caller: "Hello {name}!",
   recording_notice: "This call is being recorded.",
+  last_contact: "You last spoke with {name}. To talk to {name} again, press 1. For all other options, press 2.",
   greeting:
     "Welcome to Single Key Advisory. If you know the extension of the team member you want, dial the extension followed by hash. For our CRM team, press 1. For a missed call, press 2. For FA 360, press 3. For Internal Audit, press 4. For MIS, press 5. For GST, press 6. For Income Tax, press 7. For Accounting, press 8. For ROC, press 9.",
   reprompt: "Sorry, we did not get a valid input. Please try again.",
@@ -134,6 +140,7 @@ export const DEFAULT_ROUTING_CONFIG = {
     sticky_offer: DEFAULT_STICKY_PROMPT,
     known_caller: DEFAULT_KNOWN_CALLER_PROMPT,
     recording_notice: DEFAULT_RECORDING_NOTICE,
+    last_contact: DEFAULT_LAST_CONTACT_PROMPT,
     main_language: "en",
     language_option: DEFAULT_LANGUAGE_OPTION,
     ...(Object.fromEntries(PROMPT_KEYS.map((k) => [`${k}_en`, DEFAULT_ENGLISH_PROMPTS[k]])) as Record<`${PromptKey}_en`, string>),

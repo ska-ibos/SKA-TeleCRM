@@ -11,6 +11,7 @@ import { fmtDateTime, fmtDuration } from "@/lib/utils/date";
 import type { listAssignments } from "@/lib/services/call-assignment.service";
 import { CallerRecords } from "./CallerRecords";
 import { ASSIGNED_CHANGED } from "./AssignNewCall";
+import { QuickCallButton } from "./OutboundDialog";
 
 type Row = Awaited<ReturnType<typeof listAssignments>>[number];
 type Box = "to_me" | "by_me" | "all";
@@ -92,6 +93,7 @@ export function AssignedCallsPanel({ box }: { box: Box }) {
                       {c && <CallerRecords assignmentId={a.id} calls={c.history_calls} recordings={c.history_recordings} transcripts={c.history_transcripts} defaultOpen={box === "to_me" && i === 0 && pg.page === 1} />}
                     </div>
                     <div className="flex shrink-0 flex-wrap gap-2">
+                      {c && a.status === "open" && <QuickCallButton phone={c.number} label="Call" className="rounded-xl px-3" />}
                       {c && <Link href={`/calls/${c.id}`} className="inline-flex items-center gap-1.5 rounded-xl bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-brand-700">Open call</Link>}
                       {mine && (a.status === "open"
                         ? <Button size="sm" variant="success" onClick={() => mark(a.id, "done")}><Check className="h-3.5 w-3.5" />Done</Button>

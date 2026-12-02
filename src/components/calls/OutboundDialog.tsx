@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
-import { Button, Field, Modal, useToast } from "../common/ui";
+import { PhoneOutgoing } from "lucide-react";
+import { Button, Field, Modal, cx, useToast } from "../common/ui";
 import { apiFetch, newKey, useApi } from "@/hooks/useApi";
 import { useUser } from "../layout/UserContext";
 import { formatPhone, normalizePhone } from "@/lib/utils/phone";
@@ -54,5 +55,25 @@ export function OutboundDialog({ open, onClose, phones, onDone, at }: { open: bo
         )}
       </div>
     </Modal>
+  );
+}
+
+/**
+ * "Call" / "Call back" on a missed call, an assigned call or a reminder (2026-12-02): opens the
+ * dialog above for that number (your own phone rings first, then the client). Hidden for users
+ * who may not place calls. Stops the click from reaching a surrounding link or row.
+ */
+export function QuickCallButton({ phone, label = "Call", className, onDone }: { phone: string | null | undefined; label?: string; className?: string; onDone?: () => void }) {
+  const { can } = useUser();
+  const [open, setOpen] = useState(false);
+  if (!phone || !normalizePhone(phone) || !can("calls:outbound")) return null;
+  return (
+    <>
+      <button type="button" title={`Call ${formatPhone(phone)}`} aria-label={label || `Call ${formatPhone(phone)}`} onClick={(e) => { e.preventDefault(); e.stopPropagation(); setOpen(true); }}
+        className={cx("inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-700", className)}>
+        <PhoneOutgoing className="h-3.5 w-3.5" />{label}
+      </button>
+      {open && <OutboundDialog open onClose={() => setOpen(false)} phones={[phone]} onDone={onDone} />}
+    </>
   );
 }

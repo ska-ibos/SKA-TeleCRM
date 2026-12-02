@@ -3,6 +3,7 @@ import { notFound } from "../data/types";
 import type { Call, CallSession, Client, ClientTag, Department, Note, Tag, TeamMember } from "@/types";
 import { findStickyAgent } from "../routing/sticky-agent.service";
 import { findLatestOutboundAgent } from "../routing/missed-call.service";
+import { findLastContact } from "../routing/last-contact.service";
 import { loadRoutingConfig } from "../routing/department.service";
 import { canOpenCall, type Scope } from "./access.service";
 
@@ -30,7 +31,7 @@ export async function callerContext(store: Store, callId: string, scope: Scope, 
   const name = (id: string | null) => team.find((m) => m.id === id)?.full_name ?? null;
   const ext = (id: string | null) => team.find((m) => m.id === id)?.extension ?? null;
 
-  const [tags, notes, recent, stickies, lastOut] = await Promise.all([
+  const [tags, notes, recent, stickies, lastOut, lastContact] = await Promise.all([
     client ? clientTags(store, client.id) : [],
     client ? store.list<Note>("notes", { eq: { client_id: client.id }, order: { column: "created_at", ascending: false }, limit: 3 }) : [],
     store.list<Call>("calls", {
@@ -43,6 +44,7 @@ export async function callerContext(store: Store, callId: string, scope: Scope, 
       return s ? { department: d.name, ivr_key: d.ivr_key, agent: s.agent.full_name, agent_id: s.agent.id, extension: s.agent.extension ?? null, expires_at: s.expiresAt } : null;
     })),
     findLatestOutboundAgent(store, { clientId: client?.id ?? null, phone, now, simulated: call.is_simulated, windowDays: cfg.missed_call_window_days }),
+    findLastContact(store, { clientId: client?.id ?? null, phone, now, days: cfg.sticky_days, simulated: call.is_simulated, excludeCallId: call.id }),
   ]);
 
   return {
@@ -58,6 +60,9 @@ export async function callerContext(store: Store, callId: string, scope: Scope, 
       department: depts.find((d) => d.id === c.department_id)?.name ?? null,
     })),
     stickies: stickies.filter((s) => s !== null),
+    /** who the caller last had a conversation with, either direction (2026-12-02) */
+    last_contact: lastContact ? { agent: lastContact.agent.full_name, agent_id: lastContact.agent.id, extension: lastContact.agent.extension ?? null, status: lastContact.agent.status ?? null, at: lastContact.at } : null,
+    sticky_days: cfg.sticky_days,
     last_outbound: lastOut ? { agent: lastOut.agent.full_name, agent_id: lastOut.agent.id, extension: ext(lastOut.agent.id), at: lastOut.at } : null,
   };
 }

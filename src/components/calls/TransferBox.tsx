@@ -22,7 +22,8 @@ type Mode = "callback" | "record";
  * After the call ends it shows only a call-back that is still connecting (the agent hangs up right
  * after starting it), and otherwise nothing.
  */
-export function TransferBox({ d, reload, title = true }: { d: Detail; reload: () => void; title?: boolean }) {
+/** `compact` (2026-12-02, the Transfer pop-up): only "Transfer to" + the button and a one-line hint. */
+export function TransferBox({ d, reload, title = true, compact = false, onDone }: { d: Detail; reload: () => void; title?: boolean; compact?: boolean; onDone?: () => void }) {
   const toast = useToast();
   const c = d.call;
   const team = useApi<MemberRow[]>("/api/team");
@@ -33,7 +34,7 @@ export function TransferBox({ d, reload, title = true }: { d: Detail; reload: ()
   // recording a handset transfer needs the IVR session in "connected"; call-back works for any transferable call
   const connected = d.session?.state === "connected";
   const [mode, setMode] = useState<Mode>("callback");
-  const effMode: Mode = connected ? mode : "callback";
+  const effMode: Mode = connected && !compact ? mode : "callback";
   const live = isOngoing(c);
   const withAgent = currentAgentId(c);
   const toName = (team.data ?? []).find((m) => m.id === to)?.full_name;
@@ -106,13 +107,21 @@ export function TransferBox({ d, reload, title = true }: { d: Detail; reload: ()
         toast.success(`Transfer ${r.transfer.status}`);
       }
       reload();
+      onDone?.();
     } catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
   }
 
   const who = toName ?? "your colleague";
   const body = (
     <>
-      {connected && (
+      {compact && (
+        <p className="mb-3 rounded-xl bg-brand-50/70 px-3.5 py-2.5 text-sm text-brand-900">
+          {live && d.sameCallTransfers ? <>Pick who takes the call, click <b>Transfer</b>, then tell the caller and hang up. The caller stays on the line and hears “connecting you to {who}”.</>
+            : live ? <>Pick who takes the call, click <b>Transfer</b>, then tell the caller and hang up. {who} calls them right back.</>
+            : <>TeleCRM rings {who}, then connects the client.</>}
+        </p>
+      )}
+      {connected && !compact && (
         <div className="mb-3 flex flex-wrap gap-2" role="radiogroup" aria-label="How to transfer">
           {([["callback", "Call back from colleague"], ["record", "I already transferred on my phone"]] as const).map(([m, label]) => (
             <button key={m} type="button" role="radio" aria-checked={mode === m} onClick={() => setMode(m)}
@@ -120,7 +129,7 @@ export function TransferBox({ d, reload, title = true }: { d: Detail; reload: ()
           ))}
         </div>
       )}
-      {effMode === "callback" && (live ? (d.sameCallTransfers ? (
+      {!compact && effMode === "callback" && (live ? (d.sameCallTransfers ? (
         <ol className="mb-3 list-decimal space-y-1 rounded-xl bg-brand-50/70 py-2.5 pl-8 pr-3.5 text-sm text-brand-900">
           <li>Pick the colleague and click <b>Transfer to {who}</b>.</li>
           <li>Tell the caller <b>“I am transferring you to {toName ?? "my colleague"}, please stay on the line”</b> and hang up.</li>
@@ -145,14 +154,14 @@ export function TransferBox({ d, reload, title = true }: { d: Detail; reload: ()
         </p>
       ))}
       <div className="grid gap-3 @lg:grid-cols-2 @3xl:grid-cols-3">
-        <Field label="To agent" error={toErr} required hint={narrowedAgents ? `Showing ${deptName} members — clear the department to see everyone` : effMode === "callback" ? "Must be Available with a mobile number" : undefined}><Select value={to} onChange={chooseAgent} options={[{ value: "", label: "— choose —" }, ...agents]} placeholder="— choose —" invalid={!!toErr} aria-label="To agent" searchPlaceholder="Search team…" /></Field>
-        <Field label="Department" hint={narrowedDepts ? "Showing this agent's departments only" : "Answered transfer to a member seeds sticky"}><Select value={dept} onChange={chooseDept} options={deptOpts} aria-label="Department" /></Field>
+        <Field label={compact ? "Transfer to" : "To agent"} error={toErr} required hint={narrowedAgents ? `Showing ${deptName} members — clear the department to see everyone` : effMode === "callback" ? "Must be Available with a mobile number" : undefined}><Select value={to} onChange={chooseAgent} options={[{ value: "", label: "— choose —" }, ...agents]} placeholder="— choose —" invalid={!!toErr} aria-label="To agent" searchPlaceholder="Search team…" /></Field>
+        {!compact && <Field label="Department" hint={narrowedDepts ? "Showing this agent's departments only" : "Answered transfer to a member seeds sticky"}><Select value={dept} onChange={chooseDept} options={deptOpts} aria-label="Department" /></Field>}
         {(effMode === "record" || c.is_simulated) && (
           <Field label={c.is_simulated ? (effMode === "callback" ? "Simulated: did the client answer?" : "Simulated result") : "Did they take the call?"} hint={c.is_simulated ? undefined : "Transfer on your phone first, then record the outcome"}><Select value={result} onChange={(r) => setResult(r as DialResult)} options={RESULTS} aria-label="Transfer result" /></Field>
         )}
       </div>
       <Button className="mt-3" loading={busy} disabled={inFlight} onClick={transfer}>
-        <ArrowRightLeft className="h-4 w-4" />{inFlight ? "Call-back in progress…" : effMode === "callback" ? (d.sameCallTransfers && live ? `Transfer to ${toName ?? "colleague"}` : `Call back from ${toName ?? "colleague"}`) : "Record transfer"}
+        <ArrowRightLeft className="h-4 w-4" />{inFlight ? "Call-back in progress…" : effMode === "callback" ? (compact || (d.sameCallTransfers && live) ? `Transfer to ${toName ?? "colleague"}` : `Call back from ${toName ?? "colleague"}`) : "Record transfer"}
       </Button>
     </>
   );

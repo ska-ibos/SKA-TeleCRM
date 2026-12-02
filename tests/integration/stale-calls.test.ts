@@ -104,7 +104,7 @@ describe("closing calls whose end Exotel never reported", () => {
 });
 
 describe("a live call that ended loses Transfer quickly (2026-12-01)", () => {
-  it("asks Exotel about calls someone is looking at, at most every 10 s, and closes the ended one", async () => {
+  it("asks Exotel about calls someone is looking at, at most every 4 s, and closes the ended one", async () => {
     const { refreshIfEnded, forgetLookups } = await import("@/lib/services/stale-calls.service");
     const { canCallbackTransfer } = await import("@/lib/routing/transfer-rules");
     forgetLookups();
@@ -119,12 +119,12 @@ describe("a live call that ended loses Transfer quickly (2026-12-01)", () => {
     // 30 s in, still talking: asked, left open
     expect(await refreshIfEnded(t.ctx(sec(30)), [call])).toBe(0);
     expect(t.asked).toEqual(["CA-live"]);
-    // the caller hangs up; 5 s later: not asked again yet (10 s throttle)
+    // the caller hangs up; 2 s later: not asked again yet (4 s throttle)
     statuses["CA-live"] = ended("completed", { recordingUrl: "https://recordings.exotel.com/r.mp3" });
-    expect(await refreshIfEnded(t.ctx(sec(35)), [call])).toBe(0);
+    expect(await refreshIfEnded(t.ctx(sec(32)), [call])).toBe(0);
     expect(t.asked).toHaveLength(1);
-    // 12 s after the last look: asked, closed, and no longer transferable
-    expect(await refreshIfEnded(t.ctx(sec(42)), [call])).toBe(1);
+    // 5 s after the last look: asked, closed, and no longer transferable
+    expect(await refreshIfEnded(t.ctx(sec(35)), [call])).toBe(1);
     const after = await t.callOf("CA-live");
     expect(after.ended_at).toBeTruthy();
     expect(canCallbackTransfer(after)).toBe(false);

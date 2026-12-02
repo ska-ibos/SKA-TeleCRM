@@ -60,7 +60,7 @@ export async function closeEndedCalls(ctx: EngineCtx, opts: { minAgeMs?: number;
  * While someone is looking at a live call (dashboard "On a call now", call page, live list), ask
  * Exotel whether it has ended, so the Transfer box disappears within seconds when the caller hangs
  * up first (2026-12-01). Before, Exotel reported nothing and the call looked live until the
- * 2-minute job closed it. At most one lookup per call every 10 s (per server instance), only for
+ * 2-minute job closed it. At most one lookup per call every 4 s (the ringing pop-up asks that often, 2026-12-02) (per server instance), only for
  * open calls at least 15 s old; errors are ignored (the 2-minute job still runs).
  */
 const lastLook = new Map<string, number>();
@@ -69,7 +69,7 @@ export async function refreshIfEnded(ctx: EngineCtx, calls: Pick<Call, "id" | "e
   if (!ctx.provider.callStatus || ctx.provider.isSimulation) return 0;
   const now = ctx.now.getTime();
   const due = calls.filter((c) => !c.ended_at && c.provider === ctx.provider.name && c.provider_call_id
-    && now - new Date(c.started_at).getTime() >= 15_000 && now - (lastLook.get(c.id) ?? 0) >= 10_000).slice(0, 5);
+    && now - new Date(c.started_at).getTime() >= 15_000 && now - (lastLook.get(c.id) ?? 0) >= 4_000).slice(0, 5);
   if (!due.length) return 0;
   for (const c of due) lastLook.set(c.id, now);
   if (lastLook.size > 500) for (const [k, t] of lastLook) if (now - t > 60_000) lastLook.delete(k);

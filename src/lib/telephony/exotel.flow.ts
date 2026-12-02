@@ -178,13 +178,21 @@ export async function gather(ctx: EngineCtx, p: ExotelParams): Promise<GatherRes
     return { gather_prompt: { text }, max_input_digits: 1, finish_on_key: "", input_timeout: 6, repeat_menu: GATHER.repeatMenu, repeat_gather_prompt: { text } };
   }
   const chosen = session?.context.language; // set once the caller pressed 0
+  // "You last spoke with Harsh, press 1 … press 2" before the menu (2026-12-02): one key
+  if (session && Engine.pendingOffer(session) && step.prompt) {
+    const P0 = promptsFor(cfg.prompts, callLanguage(cfg.prompts, chosen));
+    const client = !chosen && call.client_id ? await ctx.store.get<Client>("clients", call.client_id) : null;
+    const welcome = client && P0.known_caller ? P0.known_caller.replaceAll("{name}", client.name) : "";
+    const text = speakable([welcome, chosen ? "" : P0.recording_notice, step.prompt].map((s) => s?.trim()).filter(Boolean).join(" "));
+    return { gather_prompt: { text }, max_input_digits: 1, finish_on_key: "", input_timeout: 6, repeat_menu: GATHER.repeatMenu, repeat_gather_prompt: { text: speakable(step.prompt) } };
+  }
   const P = promptsFor(cfg.prompts, callLanguage(cfg.prompts, chosen));
   const menu = Engine.menuPrompt(cfg.prompts, chosen); // before a choice: language option + main-language menu
   let text: string;
   if (session && session.attempts > 0) {
     text = `${P.reprompt} ${menu}`; // after an invalid key: no welcome / recording notice again
-  } else if (chosen) {
-    text = menu; // the caller just pressed 0: welcome and recording notice were already heard
+  } else if (chosen || session?.context.lastOffer?.done) {
+    text = menu; // the caller just pressed 0 or answered the last-contact offer: welcome and recording notice were already heard
   } else {
     const client = call.client_id ? await ctx.store.get<Client>("clients", call.client_id) : null;
     const welcome = client && P.known_caller ? P.known_caller.replaceAll("{name}", client.name) : "";

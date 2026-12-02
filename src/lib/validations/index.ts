@@ -148,6 +148,9 @@ function promptRules(label: string, d: Partial<Record<PromptKey, string>>) {
     known_caller: opt(z.string().trim().max(200, "Must be at most 200 characters")
       .refine(only(["{name}"]), "Only {name} can be used"), "known_caller"),
     recording_notice: opt(z.string().trim().max(300, "Must be at most 300 characters"), "recording_notice"),
+    last_contact: opt(z.string().trim().max(300, "Must be at most 300 characters")
+      .refine((v) => !v || v.includes("{name}"), "Include {name} so the caller hears who it is, or leave it empty to turn this off")
+      .refine(only(["{name}"]), "Only {name} can be used"), "last_contact"),
     sticky_offer: opt(trimmed(10, 300, `Sticky-agent prompt${label}`)
       .refine((v) => v.includes("{name}"), "Include {name} so the caller hears who assisted them")
       .refine(only(["{name}", "{department}"]), allowedMsg(["{name}", "{department}"])), "sticky_offer"),

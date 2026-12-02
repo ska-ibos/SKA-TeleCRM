@@ -336,9 +336,14 @@ describe("Exotel click-to-call status callbacks", () => {
     expect(done.status).toBe("completed");
     expect(done.duration_sec).toBeGreaterThan(0);
 
-    // client calls back and presses 2 -> Shruti
+    // client calls back: first offered Shruti (they last spoke); 2 = the menu, then key 2 -> Shruti
     const s = t.sid();
     await Flow.start(t.ctx(at(MON_11AM, 2)), t.q(s));
+    const offer = await Flow.gather(t.ctx(at(MON_11AM, 2)), t.q(s));
+    expect(offer.gather_prompt.text).toContain("Pichhli baar aapki baat Shruti se hui thi. Shruti se baat karne ke liye 1 dabaiye");
+    expect(offer.max_input_digits).toBe(1);
+    expect((await Flow.input(t.ctx(at(MON_11AM, 2)), t.q(s, { digits: "2" }))).select).toBe("menu");
+    expect((await Flow.gather(t.ctx(at(MON_11AM, 2)), t.q(s))).gather_prompt.text).not.toContain("recorded"); // no welcome again
     await Flow.input(t.ctx(at(MON_11AM, 2)), t.q(s, { digits: "2" }));
     expect((await Flow.connect(t.ctx(at(MON_11AM, 2)), t.q(s))).destination.numbers).toEqual([PHONES.Shruti]);
   });

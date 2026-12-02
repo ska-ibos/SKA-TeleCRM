@@ -11,6 +11,7 @@ import { NowPanel, Quiet } from "@/components/dashboard/NowPanel";
 import { OngoingCallPanel } from "@/components/dashboard/OngoingCallPanel";
 import { useUser } from "@/components/layout/UserContext";
 import { Ext } from "@/components/common/Ext";
+import { QuickCallButton } from "@/components/calls/OutboundDialog";
 import { formatPhone } from "@/lib/utils/phone";
 import { fmtDuration, timeAgo } from "@/lib/utils/date";
 import type { EnrichedCall } from "@/lib/services/call.service";
@@ -116,9 +117,12 @@ export default function DashboardPage() {
             ? <Quiet icon={<Inbox className="h-5 w-5" />} title="No calls yet today" hint="Calls show up here as soon as they come in or go out." />
             : (
               <ul>
-                {c.slice(0, 30).map((x) => (
-                  <li key={x.id}>
-                    <Link href={`/calls/${x.id}`} className="group flex items-center gap-3 rounded-xl px-2 py-2 transition-colors hover:bg-brand-50/60">
+                {c.slice(0, 30).map((x) => {
+                  // missed: Call back right here (2026-12-02), beside the row (not inside the link)
+                  const callBack = ["missed", "voicemail", "no_answer"].includes(x.status) && x.direction === "inbound" && !x.is_simulated;
+                  return (
+                  <li key={x.id} className="relative">
+                    <Link href={`/calls/${x.id}`} className={cx("group flex items-center gap-3 rounded-xl px-2 py-2 transition-colors hover:bg-brand-50/60", callBack && "pr-12")}>
                       <span className={cx("grid h-8 w-8 shrink-0 place-items-center rounded-full", x.direction === "inbound" ? "bg-sky-50 text-sky-700" : "bg-violet-50 text-violet-700")}>
                         {x.direction === "inbound" ? <ArrowDownLeft className="h-4 w-4" /> : <ArrowUpRight className="h-4 w-4" />}
                       </span>
@@ -131,8 +135,10 @@ export default function DashboardPage() {
                         <span className="mt-0.5 block text-[11px] text-slate-500">{timeAgo(x.started_at)}</span>
                       </span>
                     </Link>
+                    {callBack && <QuickCallButton phone={x.from_number} label="" className="absolute right-2 top-1/2 -translate-y-1/2 px-2 py-2" />}
                   </li>
-                ))}
+                  );
+                })}
               </ul>
             )}
         </Panel>

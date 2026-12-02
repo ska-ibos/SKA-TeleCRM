@@ -12,6 +12,7 @@ import { getCrmDeskMembers, getDepartmentByKey, getDepartmentMemberIds, isDepart
 import { findAgentByExtension, looksLikeExtension } from "./extension.service";
 import { findStickyAgent } from "./sticky-agent.service";
 import { findLatestOutboundAgent } from "./missed-call.service";
+import { findLastContact } from "./last-contact.service";
 import { createCallbackReminder, pickCrmDesk } from "./fallback.service";
 import { findClientByPhone, identifyCaller } from "../services/client.service";
 import { completeCallbackReminders } from "../services/reminder.service";
@@ -71,7 +72,11 @@ export async function currentStep(ctx: EngineCtx, callId: string): Promise<Route
   const base = { callId, state: s.state, trail: s.context.trail ?? [], reason: l.call.route_reason ?? "", agent };
   const P = promptsFor(cfg.prompts, callLanguage(cfg.prompts, s.context.language));
   switch (s.state) {
-    case "greeting": return { ...base, action: "gather", prompt: menuPrompt(cfg.prompts, s.context.language) };
+    case "greeting": {
+      const offer = pendingOffer(s) ? await agentOf(ctx, s.context.lastOffer!.agentId) : null;
+      if (offer) return { ...base, agent: { id: offer.id, name: offer.full_name, extension: offer.extension ?? null }, action: "gather", prompt: lastContactPrompt(cfg.prompts, s.context.language, offer.full_name) };
+      return { ...base, action: "gather", prompt: menuPrompt(cfg.prompts, s.context.language) };
+    }
     case "sticky_offer": {
       const dept = l.call.department_id ? await ctx.store.get<Department>("departments", l.call.department_id) : null;
       return { ...base, action: "gather_sticky", prompt: stickyPrompt(P.sticky_offer, target!.full_name, dept?.name ?? "") };
@@ -111,6 +116,15 @@ export async function currentStep(ctx: EngineCtx, callId: string): Promise<Route
 export function menuPrompt(p: Prompts, chosen: "hi" | "en" | undefined): string {
   if (chosen) return promptsFor(p, chosen).greeting;
   return [p.language_option, promptsFor(p, mainLanguage(p)).greeting].map((x) => x?.trim()).filter(Boolean).join(" ");
+}
+
+/** "You last spoke with Harsh, press 1" is waiting for the caller's answer (2026-12-02). */
+export const pendingOffer = (s: Pick<CallSession, "state" | "context">) => s.state === "greeting" && !!s.context.lastOffer?.agentId && !s.context.lastOffer.done;
+
+/** The last-contact offer; before a language choice it starts with the language option, like the menu. */
+export function lastContactPrompt(p: Prompts, chosen: "hi" | "en" | undefined, name: string): string {
+  const text = (promptsFor(p, callLanguage(p, chosen)).last_contact || "").replaceAll("{name}", name).replace(/\s+/g, " ").trim();
+  return (chosen ? [text] : [p.language_option, text]).map((x) => x?.trim()).filter(Boolean).join(" ");
 }
 
 /** True when callers are offered the other language on key 0. */
@@ -192,6 +206,7 @@ export async function startInbound(ctx: EngineCtx, p: { from: string; providerCa
     state: afterHours ? "voicemail" : "greeting",
     context: { trail: [who, afterHours ? "After hours -> after-hours message + voicemail" : "Greeting played"], ...(candidates.length > 1 && { candidateClientIds: candidates }) },
   });
+  if (!afterHours) await offerLastContact(ctx, call, cfg).catch(() => undefined); // never blocks the call
   if (afterHours) {
     await createCallbackReminder(ctx.store, call, { now: ctx.now, officeHours: cfg.office_hours, source: "after_hours" });
   }
@@ -216,11 +231,49 @@ async function resumeExisting(ctx: EngineCtx, call: Call): Promise<RouteStep> {
   return currentStep(ctx, call.id);
 }
 
+/**
+ * Before the menu: a caller who spoke with someone in the last sticky_days hears "You last spoke
+ * with Harsh. Press 1 to talk to Harsh, press 2 for the other options" (2026-12-02). Only when the
+ * message is set (Settings -> IVR messages) and the person can be rung (live: has a mobile number).
+ */
+async function offerLastContact(ctx: EngineCtx, call: Call, cfg: Awaited<ReturnType<typeof loadRoutingConfig>>) {
+  if (!promptsFor(cfg.prompts, mainLanguage(cfg.prompts)).last_contact?.trim()) return;
+  const hit = await findLastContact(ctx.store, {
+    clientId: call.client_id, phone: call.from_number, now: ctx.now, days: cfg.sticky_days, simulated: call.is_simulated, excludeCallId: call.id,
+  });
+  if (!hit || unreachable(ctx, hit.agent)) return;
+  const l = await load(ctx, call.id);
+  if (l.session.state !== "greeting") return;
+  await save(ctx, l, {}, { context: { lastOffer: { agentId: hit.agent.id } } }, `Offered last contact ${hit.agent.full_name} (${hit.at.slice(0, 10)})`);
+}
+
 export async function handleInput(ctx: EngineCtx, callId: string, rawDigits: string): Promise<RouteStep> {
   const l = await load(ctx, callId);
   expect(l.session, "greeting");
   const cfg = await loadRoutingConfig(ctx.store);
   const digits = (rawDigits ?? "").replace(/[^0-9]/g, "");
+
+  // the "you last spoke with X" offer: 1 = ring X, 0 = other language (offer again),
+  // 3-9 = that menu key straight away (callers who know the menu), anything else = the menu
+  if (pendingOffer(l.session)) {
+    const offered = await agentOf(ctx, l.session.context.lastOffer!.agentId);
+    if (digits === LANGUAGE_KEY && languageOffered(cfg.prompts) && !l.session.context.language) {
+      const to = otherLanguage(mainLanguage(cfg.prompts));
+      await save(ctx, l, {}, { context: { language: to } }, `Key ${LANGUAGE_KEY} -> ${to === "hi" ? "Hindi" : "English"}`);
+      return currentStep(ctx, callId);
+    }
+    if (digits === "1" && offered?.is_active) {
+      await save(ctx, l, {}, { context: { lastOffer: { ...l.session.context.lastOffer!, done: true } } });
+      return dial(ctx, l, offered, `Caller chose the person they last spoke with: ${offered.full_name}`, "crm");
+    }
+    if (/^[3-9]$/.test(digits)) {
+      await save(ctx, l, {}, { context: { lastOffer: { ...l.session.context.lastOffer!, done: true } } }, `Key ${digits} on the last-contact offer -> menu key ${digits}`);
+      return handleInput(ctx, callId, digits);
+    }
+    await save(ctx, l, {}, { context: { lastOffer: { ...l.session.context.lastOffer!, done: true } } },
+      digits === "2" ? "Caller chose the menu" : `Input ${digits || "(none)"} on the last-contact offer -> menu`);
+    return currentStep(ctx, callId);
+  }
   await save(ctx, l, { ivr_input: digits || null }, {}, `Input: ${digits || "(none)"}`);
 
   // Language key: replay the menu in the other language. Not a wrong key, so no re-prompt is
@@ -296,7 +349,9 @@ async function invalidInput(ctx: EngineCtx, l: Loaded, maxReprompts: number, why
 export async function handleNoInput(ctx: EngineCtx, callId: string): Promise<RouteStep> {
   const l = await load(ctx, callId);
   if (l.session.state !== "greeting" && l.session.state !== "sticky_offer") return currentStep(ctx, callId);
-  return routeToCrm(ctx, l, l.session.state === "sticky_offer" ? "No choice after the sticky offer -> CRM desk" : "No input after the menu -> CRM desk");
+  const why = l.session.state === "sticky_offer" ? "No choice after the sticky offer -> CRM desk"
+    : pendingOffer(l.session) ? "No choice after the last-contact offer -> CRM desk" : "No input after the menu -> CRM desk";
+  return routeToCrm(ctx, l, why);
 }
 
 export async function handleStickyChoice(ctx: EngineCtx, callId: string, digit: string): Promise<RouteStep> {

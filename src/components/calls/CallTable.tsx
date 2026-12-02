@@ -6,6 +6,9 @@ import { usePagination } from "@/hooks/usePagination";
 import { formatPhone } from "@/lib/utils/phone";
 import { fmtDateTime, fmtDuration } from "@/lib/utils/date";
 import { Ext } from "../common/Ext";
+import { QuickCallButton } from "./OutboundDialog";
+
+const MISSED = ["missed", "voicemail", "no_answer", "busy", "failed"];
 import type { EnrichedCall } from "@/lib/services/call.service";
 
 /** `resetKey`: current filters, so changing them starts at page 1. Live polling keeps the page. */
@@ -38,6 +41,7 @@ export function CallTable({ calls, resetKey, pageSize }: { calls: EnrichedCall[]
                 <Badge tone={statusTone(c.status)}>{c.status.replace("_", " ")}</Badge>
                 {c.after_hours && <Badge tone="indigo">after hours</Badge>}
                 {c.is_simulated && <span title="Test call made in simulation mode: no real phone rang"><Badge tone="amber">test</Badge></span>}
+                {MISSED.includes(c.status) && !c.is_simulated && <QuickCallButton phone={c.direction === "inbound" ? c.from_number : c.to_number} label="Call back" className="ml-1 px-2 py-1" />}
               </td>
               <td className="whitespace-nowrap tabular-nums text-slate-600">{fmtDuration(c.duration_sec)}</td>
             </tr>

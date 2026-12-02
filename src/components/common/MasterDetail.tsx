@@ -54,8 +54,9 @@ export function MasterDetail({ list, detail, open, onClose, fullHref, title, pla
 }
 
 /** One row of a master list: a button that selects the item. Arrow keys move between rows. */
-export function ListRow({ selected, onSelect, children, className, style }: {
-  selected: boolean; onSelect: () => void; children: ReactNode; className?: string; style?: React.CSSProperties;
+/** `trailing`: a button beside the row (not inside it), e.g. "Call now" (2026-12-02). */
+export function ListRow({ selected, onSelect, children, className, style, trailing }: {
+  selected: boolean; onSelect: () => void; children: ReactNode; className?: string; style?: React.CSSProperties; trailing?: ReactNode;
 }) {
   const onKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
@@ -65,13 +66,15 @@ export function ListRow({ selected, onSelect, children, className, style }: {
     if (next) { next.focus(); next.click(); }
   };
   return (
-    <li style={style} className="row-enter">
+    <li style={style} className={cx("row-enter", !!trailing && "relative")}>
       <button type="button" data-list-row aria-current={selected || undefined} onClick={onSelect} onKeyDown={onKeyDown}
         className={cx("group relative flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition duration-200",
           selected ? "border-brand-300 bg-brand-50/80 shadow-sm ring-1 ring-brand-300" : "border-transparent hover:border-slate-200 hover:bg-slate-50", className)}>
         {selected && <span className="absolute inset-y-2 left-0 w-1 rounded-full bg-brand-500" />}
         {children}
+        {trailing && <span className="w-24 shrink-0" aria-hidden />}
       </button>
+      {trailing && <div className="absolute right-3 top-1/2 -translate-y-1/2">{trailing}</div>}
     </li>
   );
 }
