@@ -38,11 +38,11 @@ export function CallerContext({ callId, compact = false }: { callId: string; com
             <Avatar name={d.last_contact.agent} size="sm" />
             <div className="min-w-0 flex-1">
               <p className="flex flex-wrap items-center gap-x-1.5 font-semibold text-slate-900">{d.last_contact.agent}<Ext value={d.last_contact.extension} />{d.last_contact.status && <StatusDot status={d.last_contact.status} />}</p>
-              <p className="text-xs text-slate-500">Last spoke with the caller {timeAgo(d.last_contact.at)}</p>
+              <p className="text-xs text-slate-500">{d.last_contact.department} · spoke {timeAgo(d.last_contact.at)} · offered before the menu until {fmtDateTime(d.last_contact.expires_at)}</p>
             </div>
           </div>
-        ) : <p className="text-xs text-slate-500">Nobody spoke with this caller in the last {d.sticky_days} days.</p>}
-        {d.stickies.length > 0 && (
+        ) : <p className="text-xs text-slate-500">No sticky agent: nobody answered this caller for a department in the last {d.sticky_days} days.</p>}
+        {d.stickies.length > 1 && (
           <ul className="mt-2 space-y-1 border-t border-brand-100 pt-2">
             {d.stickies.map((s) => (
               <li key={s.department} className="flex flex-wrap items-center gap-x-1.5 text-xs">

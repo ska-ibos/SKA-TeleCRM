@@ -3,7 +3,7 @@ import { notFound } from "../data/types";
 import type { Call, CallSession, Client, ClientTag, Department, Note, Tag, TeamMember } from "@/types";
 import { findStickyAgent } from "../routing/sticky-agent.service";
 import { findLatestOutboundAgent } from "../routing/missed-call.service";
-import { findLastContact } from "../routing/last-contact.service";
+import { stickyMap } from "./sticky-map.service";
 import { loadRoutingConfig } from "../routing/department.service";
 import { canOpenCall, type Scope } from "./access.service";
 
@@ -44,7 +44,9 @@ export async function callerContext(store: Store, callId: string, scope: Scope, 
       return s ? { department: d.name, ivr_key: d.ivr_key, agent: s.agent.full_name, agent_id: s.agent.id, extension: s.agent.extension ?? null, expires_at: s.expiresAt } : null;
     })),
     findLatestOutboundAgent(store, { clientId: client?.id ?? null, phone, now, simulated: call.is_simulated, windowDays: cfg.missed_call_window_days }),
-    findLastContact(store, { clientId: client?.id ?? null, phone, now, days: cfg.sticky_days, simulated: call.is_simulated, excludeCallId: call.id }),
+    // the sticky agent the IVR offers before the menu: the newest across departments
+    stickyMap(store, { now, simulated: call.is_simulated, excludeCallId: call.id, ...(client ? { clientId: client.id } : { phone }) })
+      .then((rows) => rows.sort((a, b) => (a.answered_at < b.answered_at ? 1 : -1))[0] ?? null),
   ]);
 
   return {
@@ -60,8 +62,8 @@ export async function callerContext(store: Store, callId: string, scope: Scope, 
       department: depts.find((d) => d.id === c.department_id)?.name ?? null,
     })),
     stickies: stickies.filter((s) => s !== null),
-    /** who the caller last had a conversation with, either direction (2026-12-02) */
-    last_contact: lastContact ? { agent: lastContact.agent.full_name, agent_id: lastContact.agent.id, extension: lastContact.agent.extension ?? null, status: lastContact.agent.status ?? null, at: lastContact.at } : null,
+    /** the sticky agent offered before the menu (newest across departments, 2026-12-02) */
+    last_contact: lastContact ? { agent: lastContact.agent, agent_id: lastContact.agent_id, extension: lastContact.extension, status: team.find((m) => m.id === lastContact.agent_id)?.status ?? null, at: lastContact.answered_at, department: lastContact.department, expires_at: lastContact.expires_at } : null,
     sticky_days: cfg.sticky_days,
     last_outbound: lastOut ? { agent: lastOut.agent.full_name, agent_id: lastOut.agent.id, extension: ext(lastOut.agent.id), at: lastOut.at } : null,
   };

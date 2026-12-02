@@ -12,7 +12,7 @@ import { getCrmDeskMembers, getDepartmentByKey, getDepartmentMemberIds, isDepart
 import { findAgentByExtension, looksLikeExtension } from "./extension.service";
 import { findStickyAgent } from "./sticky-agent.service";
 import { findLatestOutboundAgent } from "./missed-call.service";
-import { findLastContact } from "./last-contact.service";
+import { stickyMap } from "../services/sticky-map.service";
 import { createCallbackReminder, pickCrmDesk } from "./fallback.service";
 import { findClientByPhone, identifyCaller } from "../services/client.service";
 import { completeCallbackReminders } from "../services/reminder.service";
@@ -238,13 +238,21 @@ async function resumeExisting(ctx: EngineCtx, call: Call): Promise<RouteStep> {
  */
 async function offerLastContact(ctx: EngineCtx, call: Call, cfg: Awaited<ReturnType<typeof loadRoutingConfig>>) {
   if (!promptsFor(cfg.prompts, mainLanguage(cfg.prompts)).last_contact?.trim()) return;
-  const hit = await findLastContact(ctx.store, {
-    clientId: call.client_id, phone: call.from_number, now: ctx.now, days: cfg.sticky_days, simulated: call.is_simulated, excludeCallId: call.id,
+  // the caller's sticky agent (2026-12-02: the same person the Sticky Clients page shows);
+  // with sticky agents in several departments, the one who spoke with them most recently
+  const rows = await stickyMap(ctx.store, {
+    now: ctx.now, simulated: call.is_simulated, excludeCallId: call.id,
+    ...(call.client_id ? { clientId: call.client_id } : { phone: call.from_number }),
   });
-  if (!hit || unreachable(ctx, hit.agent)) return;
-  const l = await load(ctx, call.id);
-  if (l.session.state !== "greeting") return;
-  await save(ctx, l, {}, { context: { lastOffer: { agentId: hit.agent.id } } }, `Offered last contact ${hit.agent.full_name} (${hit.at.slice(0, 10)})`);
+  for (const r of rows.sort((a, b) => (a.answered_at < b.answered_at ? 1 : -1))) {
+    const agent = await agentOf(ctx, r.agent_id);
+    if (!agent || unreachable(ctx, agent)) continue;
+    const l = await load(ctx, call.id);
+    if (l.session.state !== "greeting") return;
+    await save(ctx, l, {}, { context: { lastOffer: { agentId: agent.id, departmentId: r.department_id } } },
+      `Offered sticky agent ${agent.full_name} (${r.department}, until ${r.expires_at.slice(0, 10)})`);
+    return;
+  }
 }
 
 export async function handleInput(ctx: EngineCtx, callId: string, rawDigits: string): Promise<RouteStep> {
@@ -263,8 +271,9 @@ export async function handleInput(ctx: EngineCtx, callId: string, rawDigits: str
       return currentStep(ctx, callId);
     }
     if (digits === "1" && offered?.is_active) {
-      await save(ctx, l, {}, { context: { lastOffer: { ...l.session.context.lastOffer!, done: true } } });
-      return dial(ctx, l, offered, `Caller chose the person they last spoke with: ${offered.full_name}`, "crm");
+      // the call counts for that department, so answering it renews the sticky agent
+      await save(ctx, l, { department_id: l.session.context.lastOffer!.departmentId ?? l.call.department_id }, { context: { lastOffer: { ...l.session.context.lastOffer!, done: true } } });
+      return dial(ctx, l, offered, `Caller chose their sticky agent: ${offered.full_name}`, "crm");
     }
     if (/^[3-9]$/.test(digits)) {
       await save(ctx, l, {}, { context: { lastOffer: { ...l.session.context.lastOffer!, done: true } } }, `Key ${digits} on the last-contact offer -> menu key ${digits}`);

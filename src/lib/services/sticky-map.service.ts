@@ -18,12 +18,13 @@ export interface StickyRow {
  * member of that department, valid for sticky_days after it was answered; an inactive agent
  * means no sticky agent. Filter by `memberId` (whose clients) or `clientId` (one client).
  */
-export async function stickyMap(store: Store, p: { now: Date; simulated: boolean; memberId?: string; clientId?: string }): Promise<StickyRow[]> {
+/** `phone`: one unknown caller (no client), by number. */
+export async function stickyMap(store: Store, p: { now: Date; simulated: boolean; memberId?: string; clientId?: string; phone?: string; excludeCallId?: string }): Promise<StickyRow[]> {
   const cfg = await loadRoutingConfig(store);
   const since = new Date(p.now.getTime() - cfg.sticky_days * 86_400_000).toISOString();
   const [calls, depts, links, team] = await Promise.all([
     store.list<Call>("calls", {
-      eq: { direction: "inbound", is_simulated: p.simulated, ...(p.clientId && { client_id: p.clientId }) },
+      eq: { direction: "inbound", is_simulated: p.simulated, ...(p.clientId ? { client_id: p.clientId } : p.phone ? { from_number: p.phone } : {}) },
       notNull: ["answered_agent_id", "answered_at", "department_id"],
       gte: { answered_at: since }, lte: { answered_at: p.now.toISOString() },
       order: { column: "answered_at", ascending: false }, limit: 2000,
@@ -39,6 +40,7 @@ export async function stickyMap(store: Store, p: { now: Date; simulated: boolean
   const seen = new Set<string>();
   const rows: Omit<StickyRow, "client_name">[] = [];
   for (const c of calls) { // newest first: the first qualifying call per client + department wins
+    if (c.id === p.excludeCallId || (p.phone && !p.clientId && c.client_id)) continue;
     const dept = deptOf.get(c.department_id!);
     if (!dept) continue;
     const key = `${c.client_id ?? c.from_number}|${dept.id}`;

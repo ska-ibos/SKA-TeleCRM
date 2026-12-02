@@ -6,7 +6,7 @@ import { SimulationProvider } from "@/lib/telephony/simulation.provider";
 import { assertWebhook, webhookUrl } from "@/lib/telephony/webhook";
 import type { TelephonyProvider } from "@/lib/telephony/provider.interface";
 import type { EngineCtx } from "@/lib/routing/routing.engine";
-import type { Call, Reminder, TeamMember } from "@/types";
+import type { Call, CallSession, Reminder, TeamMember } from "@/types";
 import { at, MON_11AM, setPrompts } from "../helpers";
 
 /** Stand-in for Exotel: real-call semantics (isSimulation=false), no network. */
@@ -321,6 +321,23 @@ describe("language choice: Hindi as the main language (Settings -> Main language
   });
 });
 
+describe("sticky agent offered before the menu (2026-12-02)", () => {
+  it("the Gather reads the offer (one key, after the welcome); after 2 the menu without the welcome", async () => {
+    const t = await setupLive();
+    const s = t.sid();
+    await Flow.start(t.ctx(MON_11AM), t.q(s));
+    const call = await t.callOf(s);
+    const [session] = await t.store.list<CallSession>("call_sessions", { eq: { call_id: call.id } });
+    await t.store.update("call_sessions", session.id, { context: { ...session.context, lastOffer: { agentId: t.member("Shruti").id } } });
+    const offer = await Flow.gather(t.ctx(MON_11AM), t.q(s));
+    expect(offer.gather_prompt.text).toBe("Namaste Tapovan Impex ji! Yeh call record ki ja rahi hai. For English, press 0. Pichhli baar aapki baat Shruti se hui thi. Shruti se baat karne ke liye 1 dabaiye. Baaki options ke liye 2 dabaiye.");
+    expect(offer).toMatchObject({ max_input_digits: 1, finish_on_key: "" });
+    expect((await Flow.input(t.ctx(MON_11AM), t.q(s, { digits: "2" }))).select).toBe("menu");
+    const menu = await Flow.gather(t.ctx(MON_11AM), t.q(s));
+    expect(menu.gather_prompt.text).toMatch(/^For English, press 0. Single Key Advisory mein aapka swagat hai/);
+  });
+});
+
 describe("Exotel click-to-call status callbacks", () => {
   it("answered + terminal events close the call with talk time and feed key 2", async () => {
     const t = await setupLive();
@@ -336,14 +353,12 @@ describe("Exotel click-to-call status callbacks", () => {
     expect(done.status).toBe("completed");
     expect(done.duration_sec).toBeGreaterThan(0);
 
-    // client calls back: first offered Shruti (they last spoke); 2 = the menu, then key 2 -> Shruti
+    // client calls back: an outgoing call makes no sticky agent, so the menu plays; key 2 -> Shruti
     const s = t.sid();
     await Flow.start(t.ctx(at(MON_11AM, 2)), t.q(s));
-    const offer = await Flow.gather(t.ctx(at(MON_11AM, 2)), t.q(s));
-    expect(offer.gather_prompt.text).toContain("Pichhli baar aapki baat Shruti se hui thi. Shruti se baat karne ke liye 1 dabaiye");
-    expect(offer.max_input_digits).toBe(1);
-    expect((await Flow.input(t.ctx(at(MON_11AM, 2)), t.q(s, { digits: "2" }))).select).toBe("menu");
-    expect((await Flow.gather(t.ctx(at(MON_11AM, 2)), t.q(s))).gather_prompt.text).not.toContain("recorded"); // no welcome again
+    const menu = await Flow.gather(t.ctx(at(MON_11AM, 2)), t.q(s));
+    expect(menu.gather_prompt.text).not.toContain("Pichhli baar");
+    expect(menu.max_input_digits).toBeGreaterThan(1);
     await Flow.input(t.ctx(at(MON_11AM, 2)), t.q(s, { digits: "2" }));
     expect((await Flow.connect(t.ctx(at(MON_11AM, 2)), t.q(s))).destination.numbers).toEqual([PHONES.Shruti]);
   });
