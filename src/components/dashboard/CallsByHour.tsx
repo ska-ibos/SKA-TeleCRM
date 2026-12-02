@@ -5,8 +5,10 @@ import type { EnrichedCall } from "@/lib/services/call.service";
 const label = (h: number) => `${h % 12 || 12}${h < 12 ? "am" : "pm"}`;
 
 /** Today's call volume per hour. Single series, so the card title names it. */
-export function CallsByHour({ calls }: { calls: EnrichedCall[] }) {
-  if (!calls.length) return <Empty title="No calls today yet" hint="Volume by hour will appear here as calls come in." />;
+export function CallsByHour({ calls, compact }: { calls: EnrichedCall[]; compact?: boolean }) {
+  if (!calls.length) return compact
+    ? <p className="py-4 text-center text-xs text-slate-500">No calls today yet</p>
+    : <Empty title="No calls today yet" hint="Volume by hour will appear here as calls come in." />;
   const hours = calls.map((c) => new Date(c.started_at).getHours());
   const first = Math.min(9, ...hours), last = Math.max(19, ...hours);
   const buckets = Array.from({ length: last - first + 1 }, (_, i) => {
@@ -17,7 +19,7 @@ export function CallsByHour({ calls }: { calls: EnrichedCall[] }) {
   const peak = buckets.find((b) => b.n === max)!;
   return (
     <div role="img" aria-label={`Calls per hour today. Busiest hour is ${label(peak.h)} with ${peak.n} calls.`}>
-      <div className="flex h-36 items-end gap-0.5 sm:gap-1">
+      <div className={compact ? "flex h-20 items-end gap-0.5" : "flex h-36 items-end gap-0.5 sm:gap-1"}>
         {buckets.map((b, i) => (
           <div key={b.h} className="group relative flex h-full flex-1 items-end rounded-t-md hover:bg-brand-50/70">
             {b.n > 0 && (

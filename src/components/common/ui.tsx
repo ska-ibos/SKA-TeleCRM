@@ -133,7 +133,7 @@ export function ErrorBox({ message, onRetry }: { message: string; onRetry?: () =
   );
 }
 
-export function Modal({ open, onClose, title, children, footer }: { open: boolean; onClose: () => void; title: string; children: ReactNode; footer?: ReactNode }) {
+export function Modal({ open, onClose, title, children, footer, size = "md" }: { open: boolean; onClose: () => void; title: string; children: ReactNode; footer?: ReactNode; size?: "md" | "lg" }) {
   useEffect(() => {
     const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     if (open) window.addEventListener("keydown", k);
@@ -143,7 +143,7 @@ export function Modal({ open, onClose, title, children, footer }: { open: boolea
   // Rendered on <body> so no animated or sticky ancestor can trap it.
   return createPortal(
     <div className="fade-in fixed inset-0 z-50 flex items-center justify-center bg-brand-950/45 p-4 backdrop-blur-sm" onMouseDown={onClose}>
-      <div className="pop-in card w-full max-w-lg shadow-pop" onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={title}>
+      <div className={cx("pop-in card w-full shadow-pop", size === "lg" ? "max-w-2xl" : "max-w-lg")} onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={title}>
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
           <h3 className="font-display text-lg font-medium">{title}</h3>
           <button onClick={onClose} className="rounded-lg p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-slate-900" aria-label="Close"><X className="h-4 w-4" /></button>

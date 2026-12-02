@@ -1,10 +1,10 @@
 "use client";
 import Link from "next/link";
 import { useState } from "react";
-import { Pencil, Plus, Power, Search, Trash2 } from "lucide-react";
-import { Avatar, Badge, Button, Card, ConfirmButton, Empty, ErrorBox, Field, Loading, Modal, Pagination, StatusDot, enter, statusTone, useToast } from "../common/ui";
+import { ChevronRight, Pencil, Plus, Power, Search, Trash2 } from "lucide-react";
+import { Avatar, Badge, Button, Card, ConfirmButton, Empty, ErrorBox, Field, Loading, Modal, Pagination, StatusDot, cx, enter, statusTone, useToast } from "../common/ui";
 import { usePagination } from "@/hooks/usePagination";
-import { ListRow, MasterDetail, MasterList, useOpenItem } from "../common/MasterDetail";
+import { useOpenItem } from "../common/MasterDetail";
 import { fmtDateTime } from "@/lib/utils/date";
 import type { EnrichedCall } from "@/lib/services/call.service";
 import { apiFetch, ApiError, useApi } from "@/hooks/useApi";
@@ -132,27 +132,31 @@ export function TeamManager() {
       )}
       {q.error ? <ErrorBox message={q.error} onRetry={q.reload} /> : q.loading ? <Loading rows={6} /> : !q.data?.length ? <Empty title="No team members" /> : !shown?.length ? <Empty title="No one matches" hint="Try another name, number or department." /> : (
         <>
-          <MasterList key={pg.page + "-" + pg.pageSize}>
-            {pg.rows.map((m, i) => (
-              <ListRow key={m.id} selected={openId === m.id} onSelect={() => setOpen(m.id)} style={{ "--i": i } as React.CSSProperties} className={m.is_active ? "" : "opacity-60"}>
-                <Avatar name={m.full_name} size="sm">
-                  <StatusDot status={m.status} className="absolute -bottom-0.5 -right-0.5 rounded-full ring-2 ring-white" />
-                </Avatar>
-                <span className="min-w-0 flex-1">
-                  <span className="flex items-center gap-2">
-                    <span className="truncate font-semibold">{m.full_name}</span>
-                    {m.is_crm_desk && <Badge tone="indigo">CRM desk</Badge>}
-                    {!m.is_active && <Badge>inactive</Badge>}
-                    <Badge tone={statusTone(m.status)} className="ml-auto">{m.status}</Badge>
-                  </span>
-                  <span className="mt-0.5 flex items-center gap-2 text-xs text-slate-500">
-                    <span className="truncate">{ROLE_LABELS[m.role]}{m.departments.length > 0 && " · " + m.departments.map((d) => d.name).join(", ")}</span>
-                    {m.extension && <span className="ml-auto shrink-0 font-mono">ext {m.extension}</span>}
-                  </span>
-                </span>
-              </ListRow>
-            ))}
-          </MasterList>
+          <div className="table-bleed">
+            <table className="table">
+              <thead><tr><th>Member</th><th>Role</th><th>Departments</th><th>Mobile</th><th>Ext</th><th>Status</th><th className="sr-only">Open</th></tr></thead>
+              <tbody key={pg.page + "-" + pg.pageSize}>{pg.rows.map((m, i) => (
+                <tr key={m.id} {...enter(i)} onClick={() => setOpen(m.id)} tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter") setOpen(m.id); }}
+                  className={cx("cursor-pointer transition hover:bg-brand-50/50 focus-visible:bg-brand-50/50 focus-visible:outline-none", !m.is_active && "opacity-60")} aria-label={"Open " + m.full_name}>
+                  <td>
+                    <span className="flex items-center gap-3">
+                      <Avatar name={m.full_name} size="sm"><StatusDot status={m.status} className="absolute -bottom-0.5 -right-0.5 rounded-full ring-2 ring-white" /></Avatar>
+                      <span className="min-w-0">
+                        <span className="flex items-center gap-1.5 whitespace-nowrap font-semibold">{m.full_name}{!m.is_active && <Badge>inactive</Badge>}</span>
+                        <span className="block max-w-56 truncate text-xs text-slate-500">{m.email ?? "no email"}</span>
+                      </span>
+                    </span>
+                  </td>
+                  <td className="whitespace-nowrap">{ROLE_LABELS[m.role]}{m.is_crm_desk && <Badge tone="indigo" className="ml-1.5">CRM desk</Badge>}</td>
+                  <td><span className="block max-w-64 truncate text-sm text-slate-600" title={m.departments.map((d) => d.name).join(", ")}>{m.departments.map((d) => d.name).join(", ") || "—"}</span></td>
+                  <td className="whitespace-nowrap font-mono text-[13px]">{m.phone ? formatPhone(m.phone) : <span className="font-sans text-xs text-amber-700">not set</span>}</td>
+                  <td className="font-mono text-[13px]">{m.extension ?? "—"}</td>
+                  <td><Badge tone={statusTone(m.status)}>{m.status}</Badge></td>
+                  <td className="text-right"><ChevronRight className="ml-auto h-4 w-4 text-slate-400" /></td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
           <Pagination p={pg} noun="members" />
         </>
       )}
@@ -186,10 +190,11 @@ export function TeamManager() {
 
   return (
     <>
-      <MasterDetail open={!!openId} onClose={() => setOpen(null)} list={list}
-        title={opened?.full_name ?? (q.loading ? "Loading…" : "Member not found")}
-        placeholder="Pick a team member to see their details and recent calls"
-        detail={detail || (!q.loading && <Empty title="Member not found" hint="They may have been removed." />)} />
+      {/* 2026-12-02: a full-width table; a member's details open in a pop-up (was a list with a side panel) */}
+      {list}
+      <Modal size="lg" open={!!openId && edit === null} onClose={() => setOpen(null)} title={opened ? "Team member" : q.loading ? "Loading…" : "Member not found"}>
+        {detail || (!q.loading && <Empty title="Member not found" hint="They may have been removed." />)}
+      </Modal>
       <Modal open={edit !== null} onClose={() => setEdit(null)} title={edit === "new" ? "Add team member" : "Edit team member"}
         footer={<><Button variant="secondary" onClick={() => setEdit(null)}>Cancel</Button><Button loading={busy} onClick={save}>Save</Button></>}>
         <div className="grid gap-4 sm:grid-cols-2">
