@@ -9,7 +9,6 @@ import { pcmToWav } from "./wav";
  */
 export const DEFAULT_TTS_VOICE = "Sulafat";
 const FALLBACK_VOICE = "Kore";
-const STYLE = "Say in a warm, friendly, calm and clear voice, like a polite receptionist at an Indian office: ";
 const API = "https://generativelanguage.googleapis.com/v1beta";
 
 export function ttsConfig(env: Record<string, string | undefined> = process.env) {
@@ -52,7 +51,8 @@ export async function synthesize(text: string, opts: { fetcher?: typeof fetch; t
         method: "POST",
         headers: { "x-goog-api-key": cfg.key, "content-type": "application/json" },
         body: JSON.stringify({
-          contents: [{ parts: [{ text: STYLE + t }] }],
+          // only the words to say: a style instruction in front was sometimes read out aloud (2026-12-02)
+          contents: [{ parts: [{ text: t }] }],
           generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } } },
         }),
         signal: AbortSignal.timeout(opts.timeoutMs ?? 20_000),

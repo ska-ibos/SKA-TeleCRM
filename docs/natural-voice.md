@@ -16,7 +16,8 @@ Callers used to hear Exotel's robotic text-to-speech. TeleCRM now makes the audi
 - **Never blocks a call:** if any clip of a prompt is missing it is made right away within 2.5 s
   (Exotel waits at most 5 s); if that takes longer, or anything fails, that call uses the text
   and Exotel's own voice, and the clip is ready for the next call.
-- **Warm-up:** the background job (every 2 minutes, `/api/cron/jobs`) makes up to 6 missing
+- **Only the words are sent to Gemini.** A style instruction in front ("Say in a warm, friendly voice…") was sometimes read out aloud on calls, so it was removed (clip keys `v2`, 2026-12-02); the voice itself is warm.
+- **Warm-up:** the background job (every 2 minutes, `/api/cron/jobs`) makes up to 20 missing
   clips per run from `voiceTexts()` (menus, re-prompt, offers for every active member with a
   mobile, both languages), so they are ready before callers need them. A welcome by client name
   is made on that client's first call.

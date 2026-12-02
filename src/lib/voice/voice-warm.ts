@@ -39,6 +39,6 @@ export async function voiceTexts(store: Store): Promise<string[]> {
 export async function warmVoice(store: Store, opts: { limit?: number; clips?: ClipStore; speak?: (t: string) => Promise<Buffer> } = {}) {
   if (!opts.clips && voiceMode() === "off") return { skipped: "natural voice is off" };
   const texts = await voiceTexts(store);
-  const r = await makeClips(opts.clips ?? await storageClips(), texts, { limit: opts.limit ?? 6, speak: opts.speak });
+  const r = await makeClips(opts.clips ?? await storageClips(), texts, { limit: opts.limit ?? 20, speak: opts.speak });
   return { texts: texts.length, ...r };
 }

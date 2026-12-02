@@ -62,10 +62,10 @@ export async function storageClips(): Promise<ClipStore> {
   return sbClips;
 }
 
-/** Same text + voice -> same clip. 20 hex characters (80 bits): unguessable, short enough for a URL. */
+/** Same text + voice -> same clip. v2 (2026-12-02): clips without the spoken style instruction. 20 hex characters (80 bits): unguessable, short enough for a URL. */
 export function clipKey(text: string, env: Record<string, string | undefined> = process.env): string {
   const voice = ttsConfig(env)?.voice ?? "";
-  return createHash("sha256").update(`v1|${voice}|${text.replace(/\s+/g, " ").trim()}`).digest("hex").slice(0, 20);
+  return createHash("sha256").update(`v2|${voice}|${text.replace(/\s+/g, " ").trim()}`).digest("hex").slice(0, 20);
 }
 export const CLIP_FILE = /^([a-f0-9]{20})(-[a-f0-9]{20}){0,7}\.wav$/;
 

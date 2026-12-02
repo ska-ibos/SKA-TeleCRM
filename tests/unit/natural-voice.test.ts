@@ -28,18 +28,19 @@ describe("WAV for Exotel (8 kHz, 16-bit, mono)", () => {
 
 describe("Gemini text-to-speech", () => {
   const audio = Buffer.from(tone(2400)).toString("base64");
-  const fake = (gen: (body: { voice: string }) => Response) => (async (url: string | URL | Request, init?: RequestInit) => {
+  const fake = (gen: (body: { voice: string; text: string }) => Response) => (async (url: string | URL | Request, init?: RequestInit) => {
     const u = String(url);
     if (u.includes("/models?")) return Response.json({ models: [{ name: "models/gemini-3.5-flash" }, { name: "models/gemini-3.5-flash-preview-tts" }, { name: "models/gemini-3.5-pro-preview-tts" }] });
     const body = JSON.parse(String(init?.body));
-    return gen({ voice: body.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName });
+    return gen({ voice: body.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName, text: body.contents[0].parts[0].text });
   }) as typeof fetch;
 
   it("uses a flash TTS model and the warm female voice, and returns an 8 kHz WAV", async () => {
     forgetTtsModels();
-    const seen: string[] = [];
-    const wav = await synthesize("Namaste", { env: { GEMINI_API_KEY: "k" }, fetcher: fake(({ voice }) => { seen.push(voice); return Response.json({ candidates: [{ content: { parts: [{ inlineData: { mimeType: "audio/L16;codec=pcm;rate=24000", data: audio } }] } }] }); }) });
+    const seen: string[] = [], said: string[] = [];
+    const wav = await synthesize("Namaste", { env: { GEMINI_API_KEY: "k" }, fetcher: fake(({ voice, text }) => { seen.push(voice); said.push(text); return Response.json({ candidates: [{ content: { parts: [{ inlineData: { mimeType: "audio/L16;codec=pcm;rate=24000", data: audio } }] } }] }); }) });
     expect(seen).toEqual(["Sulafat"]);
+    expect(said).toEqual(["Namaste"]); // only the words: no style instruction that could be read aloud
     expect(wav.readUInt32LE(24)).toBe(8000);
     expect(pcmOf(wav).length / 2).toBe(800);
   });
