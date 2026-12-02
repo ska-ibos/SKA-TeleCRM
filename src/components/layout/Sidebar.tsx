@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { BarChart3, Bell, LayoutDashboard, PhoneCall, Settings, UserRoundPlus, Users, UserSquare2, X } from "lucide-react";
+import { BarChart3, Bell, LayoutDashboard, PhoneCall, Settings, UserCheck, UserRoundPlus, Users, UserSquare2, X } from "lucide-react";
 import { useApi } from "@/hooks/useApi";
 import { cx } from "../common/ui";
 import { Logo } from "../common/Logo";
@@ -15,6 +15,7 @@ export const NAV: { href: string; label: string; icon: typeof Users; perm?: Perm
   { href: "/calls", label: "Call History", icon: PhoneCall, group: "CRM" },
   { href: "/reminders", label: "Reminders & Notes", icon: Bell, group: "CRM" },
   { href: "/assigned", label: "Assigned Calls", icon: UserRoundPlus, group: "CRM" },
+  { href: "/sticky", label: "Sticky Clients", icon: UserCheck, group: "CRM" },
   { href: "/team", label: "Team", icon: Users, group: "Admin" },
   { href: "/reports", label: "Reports", icon: BarChart3, group: "Admin", perm: "reports:read" },
   { href: "/settings", label: "Settings", icon: Settings, group: "Admin" },

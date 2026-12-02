@@ -57,6 +57,15 @@ The sticky agent for a department is **the last person who answered a call from 
 
 A CRM-desk person who answers but is **not in that department** does not become sticky (2026-11-25 live test: two MIS calls answered by Priyansh, who is in no department, so no sticky was offered). Put each person in their departments on **Team → Members** (Departments dropdown).
 
+### Where to see sticky agents (2026-12-02)
+
+- **Client page → Sticky agents:** the client's sticky agent for each department (name, extension, when they last spoke, valid until).
+- **Sticky Clients** (sidebar, `/sticky`): an agent sees the clients they are sticky agent for (client, department, last spoke, valid until, **Call** button). Admins, managers and the CRM desk see everyone's and can pick one person.
+- **Team → click a member:** "Sticky agent for N clients" with the first 10.
+- **Incoming pop-up / call page:** the *Sticky agent* box at the top of the caller details.
+
+All use the same rule as the IVR (latest answered incoming call per client, or per number for unknown callers, and department, answered by a current member of that department, within the sticky validity days; an inactive agent means no sticky agent): `stickyMap` in `src/lib/services/sticky-map.service.ts`, API `GET /api/sticky?client=|member=|mine=1|all=1` (exactly one; agents may only ask for themselves; `stickyFilter`). Tests: `tests/routing/sticky-map.test.ts`.
+
 ## Busy or offline: "your call is being redirected" (2026-11-27)
 
 When the person the caller asked for (an **extension**, the **sticky agent** after pressing 1, or the **key 2** missed-call agent) is **Busy, Offline, inactive or has no phone number**, the caller hears the *Busy / redirected* message before the call goes to the CRM desk (or the department group):

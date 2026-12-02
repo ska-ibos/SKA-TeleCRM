@@ -8,6 +8,7 @@ import { useUser } from "../layout/UserContext";
 import { ClientForm } from "./ClientForm";
 import { Ext } from "../common/Ext";
 import { ClientTimeline } from "./ClientTimeline";
+import { ClientStickyCard } from "../sticky/StickyClients";
 import { ReminderForm } from "../reminders/ReminderForm";
 import { OutboundDialog } from "../calls/OutboundDialog";
 import { formatPhone, normalizePhone } from "@/lib/utils/phone";
@@ -100,6 +101,8 @@ export function ClientDetails({ d, reload }: { d: Detail; reload: () => void }) 
             </div>
           )}
         </Card>
+
+        <ClientStickyCard clientId={d.client.id} />
 
         <Card title={<span className="flex items-center gap-2"><Hash className="h-4 w-4" />Direct extensions</span>}>
           {!d.contacts.length ? <p className="text-sm text-slate-500">No conversations yet. People who answer or call this client will appear here with their extension.</p> : (

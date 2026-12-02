@@ -262,3 +262,11 @@ export const loginSchema = z.object({
     .refine((v) => (v.includes("@") ? z.email().safeParse(v).success : /^[A-Za-z0-9._]{3,20}$/.test(v)), "Enter a valid username or email"),
   password: z.string().min(1, "Enter your password").max(200),
 });
+
+/** /api/sticky (2026-12-02): exactly one of client, member, mine=1, all=1. */
+export const stickyQuerySchema = z.object({
+  client: z.uuid("Not a valid client id").optional(),
+  member: z.uuid("Not a valid member id").optional(),
+  mine: z.literal("1").optional(),
+  all: z.literal("1").optional(),
+}).refine((q) => [q.client, q.member, q.mine, q.all].filter(Boolean).length === 1, "Give exactly one of client, member, mine or all");

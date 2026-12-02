@@ -14,6 +14,7 @@ import { MultiSelect, PhoneInput, Select, fieldError, phoneError, phoneHint, zod
 import { ROLE_LABELS } from "@/lib/constants";
 import { formatPhone } from "@/lib/utils/phone";
 import type { Department, EmployeeDirectoryEntry, TeamMember } from "@/types";
+import { MemberStickyClients } from "../sticky/StickyClients";
 
 type Row = TeamMember & { departments: { id: string; name: string; ivr_key: number }[] };
 const STATUS_OPTS: Option[] = [{ value: "available", label: "Available" }, { value: "busy", label: "Busy" }, { value: "offline", label: "Offline" }];
@@ -184,6 +185,7 @@ export function TeamManager() {
         <dt className="text-slate-500">Departments</dt>
         <dd><div className="flex flex-wrap gap-1">{opened.departments.length ? opened.departments.map((d) => <Badge key={d.id} tone="blue">{d.ivr_key} · {d.name}</Badge>) : "—"}</div></dd>
       </dl>
+      <MemberStickyClients key={`s-${opened.id}`} memberId={opened.id} />
       <MemberCalls key={opened.id} memberId={opened.id} />
     </div>
   );
