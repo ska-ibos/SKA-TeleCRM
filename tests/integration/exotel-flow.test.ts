@@ -321,6 +321,23 @@ describe("language choice: Hindi as the main language (Settings -> Main language
   });
 });
 
+describe("natural voice in the Gather (2026-12-02)", () => {
+  it("plays the WAV when every sentence is ready, else Exotel reads the text", async () => {
+    const t = await setupLive();
+    const s = t.sid();
+    await Flow.start(t.ctx(MON_11AM), t.q(s));
+    const asked: string[][] = [];
+    const ready = await Flow.gather(t.ctx(MON_11AM), t.q(s), { voice: async (parts) => { asked.push(parts); return `https://x.example/api/exotel/voice/${parts.length}.wav`; } });
+    expect(ready.gather_prompt).toEqual({ audio_url: "https://x.example/api/exotel/voice/3.wav" }); // welcome, notice, menu
+    expect(ready.repeat_gather_prompt).toEqual({ audio_url: "https://x.example/api/exotel/voice/2.wav" }); // re-prompt, menu
+    expect(asked[0][0]).toBe("Namaste Tapovan Impex ji!");
+    expect(asked[0][2]).toContain("M I S"); // short forms still spelled out
+    const notReady = await Flow.gather(t.ctx(MON_11AM), t.q(s), { voice: async (parts) => (parts.length === 2 ? null : "https://x.example/a.wav") });
+    expect(notReady.gather_prompt.text).toMatch(/^Namaste Tapovan Impex ji!/);
+    expect(notReady.repeat_gather_prompt.text).toBeTruthy();
+  });
+});
+
 describe("sticky agent offered before the menu (2026-12-02)", () => {
   it("the Gather reads the offer (one key, after the welcome); after 2 the menu without the welcome", async () => {
     const t = await setupLive();

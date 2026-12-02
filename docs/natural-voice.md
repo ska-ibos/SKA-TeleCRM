@@ -1,0 +1,46 @@
+# Natural IVR voice (2026-12-02)
+
+Callers used to hear Exotel's robotic text-to-speech. TeleCRM now makes the audio itself with
+**Gemini text-to-speech** (a warm female voice, "Sulafat") and gives Exotel a WAV file to play.
+
+## How it works
+
+- Every sentence of the IVR menu step (Gather) is a **clip**: welcome by name, recording notice,
+  the menu (first time, after 0, after a wrong key), the re-prompt, the "you last spoke with …"
+  offer and the per-department sticky offer.
+- Clips are made once and kept in the private Supabase Storage bucket **`tc-voice`**
+  (`<20-hex-hash>.wav`, 8 kHz 16-bit mono, the format Exotel plays). The hash covers the words
+  and the voice, so editing a message in Settings makes a new clip automatically.
+- `Flow.gather` answers `gather_prompt: { audio_url }` with `/api/exotel/voice/<k1>-<k2>….wav`:
+  the clips joined with a short pause (public route like the hold tone; names are unguessable).
+- **Never blocks a call:** if any clip of a prompt is missing it is made right away within 2.5 s
+  (Exotel waits at most 5 s); if that takes longer, or anything fails, that call uses the text
+  and Exotel's own voice, and the clip is ready for the next call.
+- **Warm-up:** the background job (every 2 minutes, `/api/cron/jobs`) makes up to 6 missing
+  clips per run from `voiceTexts()` (menus, re-prompt, offers for every active member with a
+  mobile, both languages), so they are ready before callers need them. A welcome by client name
+  is made on that client's first call.
+- Short forms (MIS, ROC) are spelled out before speaking, as for Exotel's voice.
+
+Not covered yet: the Greeting applet messages ("connecting you to …", hold, voicemail,
+after hours) and the transfer announcement still use Exotel's voice: those applets take text
+from TeleCRM, not audio.
+
+## Settings (Vercel → Environment Variables)
+
+| Variable | Value |
+|---|---|
+| `EXOTEL_NATURAL_VOICE` | `on` = use on calls; `warm` = only prepare clips; unset/other = off |
+| `GEMINI_API_KEY` | already set for transcripts |
+| `APP_BASE_URL` | already set (https address Exotel fetches from) |
+| `GEMINI_TTS_VOICE` | optional, default `Sulafat` (warm female); falls back to `Kore` |
+| `GEMINI_TTS_MODEL` | optional; default = the first text-to-speech model the key offers |
+
+To go back to Exotel's voice: set `EXOTEL_NATURAL_VOICE` to `off` and redeploy.
+If Gemini's free quota runs out (429), calls simply use Exotel's voice until it resets; turn
+on billing in Google AI Studio to avoid that.
+
+Code: `src/lib/voice/` (`wav.ts`, `gemini-tts.ts`, `voice.service.ts`, `voice-warm.ts`),
+`src/app/api/exotel/voice/[file]/route.ts`, `Flow.gather`. Migration
+`supabase/migrations/20261202000001_telecrm_voice_bucket.sql` (applied as `telecrm_13_voice_bucket`).
+Tests: `tests/unit/natural-voice.test.ts`, `tests/routing/voice-warm.test.ts`, `tests/integration/exotel-flow.test.ts`.

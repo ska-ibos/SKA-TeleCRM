@@ -24,6 +24,7 @@ import { getProvider } from "../telephony/provider.factory";
 import { closeEndedCalls } from "../services/stale-calls.service";
 import { dispatchDueReminders } from "../services/reminder-dispatch.service";
 import { whatsappEnabled } from "../notify/whatsapp";
+import { voiceMode } from "../voice/voice.service";
 
 type State = { started: boolean; running: boolean; timer: ReturnType<typeof setInterval> | null; soon: ReturnType<typeof setTimeout> | null; lastRun: string | null };
 // kept on globalThis so a dev-server reload does not start a second loop
@@ -44,6 +45,7 @@ export function jobSettings(env: Record<string, string | undefined> = process.en
 export async function runJobsOnce(deps: {
   archive?: () => Promise<unknown>; transcribe?: () => Promise<unknown>; drive?: boolean; transcripts?: boolean;
   closeCalls?: () => Promise<unknown>; whatsapp?: boolean; sendReminders?: () => Promise<unknown>;
+  voice?: boolean; warmVoice?: () => Promise<unknown>;
 } = {}) {
   const s = state();
   if (s.running) return { skipped: "already running" };
@@ -53,6 +55,10 @@ export async function runJobsOnce(deps: {
     out.calls = await (deps.closeCalls ?? closeStaleExotelCalls)().catch((e: Error) => ({ error: e.message }));
     if (deps.whatsapp ?? whatsappEnabled()) {
       out.reminders = await (deps.sendReminders ?? (async () => dispatchDueReminders(await getStore())))().catch((e: Error) => ({ error: e.message }));
+    }
+    // natural voice: prepare the clips of the usual IVR sentences (2026-12-02)
+    if (deps.voice ?? voiceMode() !== "off") {
+      out.voice = await (deps.warmVoice ?? (async () => (await import("../voice/voice-warm")).warmVoice(await getStore())))().catch((e: Error) => ({ error: e.message }));
     }
     if (deps.drive ?? driveEnabled()) {
       out.recordings = await (deps.archive ?? (async () => archiveRecordings(await getStore(), { limit: 10 })))().catch((e: Error) => ({ error: e.message }));
@@ -78,7 +84,7 @@ async function closeStaleExotelCalls() {
 function logRun(out: Record<string, unknown>) {
   const busy = Object.values(out).some((v) => {
     const r = v as Record<string, unknown> | undefined;
-    return r && (r.error || r.errors || Number(r.archived) > 0 || Number(r.failed) > 0 || Number(r.done) > 0 || Number(r.closed) > 0 || Number(r.sent) > 0);
+    return r && (r.error || r.errors || Number(r.archived) > 0 || Number(r.failed) > 0 || Number(r.done) > 0 || Number(r.closed) > 0 || Number(r.sent) > 0 || Number(r.made) > 0);
   });
   if (busy) console.log("[jobs]", JSON.stringify(out));
 }

@@ -1,0 +1,120 @@
+import { createHash } from "node:crypto";
+import { joinWav } from "./wav";
+import { synthesize, ttsConfig } from "./gemini-tts";
+
+/**
+ * Natural voice for the IVR (2026-12-02). Every sentence TeleCRM gives Exotel to speak is turned
+ * into a WAV clip once (Gemini text-to-speech) and kept in Supabase Storage (bucket "tc-voice").
+ * The Gather step then answers `gather_prompt: { audio_url }` with the clips of that prompt joined
+ * (`/api/exotel/voice/<k1>-<k2>….wav`). A prompt whose clips are not ready, or any failure, falls
+ * back to the text Exotel reads itself, so a call never waits or breaks.
+ *
+ *   EXOTEL_NATURAL_VOICE  "on" = use it on calls; "warm" = only prepare clips; anything else = off
+ *   APP_BASE_URL          https address Exotel fetches the audio from (already set for hold music)
+ */
+export type VoiceMode = "off" | "warm" | "on";
+export function voiceMode(env: Record<string, string | undefined> = process.env): VoiceMode {
+  const m = env.EXOTEL_NATURAL_VOICE?.trim().toLowerCase();
+  if ((m !== "on" && m !== "warm") || !env.GEMINI_API_KEY?.trim() || !baseUrl(env)) return "off";
+  return m;
+}
+const baseUrl = (env: Record<string, string | undefined> = process.env) => {
+  const b = env.APP_BASE_URL?.trim().replace(/\/+$/, "");
+  return b && /^https:\/\/[^\s/]+/.test(b) ? b : null;
+};
+
+/** Where clips live. */
+export interface ClipStore { get(key: string): Promise<Buffer | null>; has(key: string): Promise<boolean>; put(key: string, wav: Buffer): Promise<void> }
+
+export function memoryClips(): ClipStore & { map: Map<string, Buffer> } {
+  const map = new Map<string, Buffer>();
+  return { map, get: async (k) => map.get(k) ?? null, has: async (k) => map.has(k), put: async (k, w) => { map.set(k, w); } };
+}
+
+const BUCKET = "tc-voice";
+let sbClips: ClipStore | null = null;
+const known = new Set<string>(); // keys seen in storage by this server instance
+/** Supabase Storage clips (service role; the bucket is private, Exotel gets them through our route). */
+export async function storageClips(): Promise<ClipStore> {
+  if (sbClips) return sbClips;
+  const { createAdminClient } = await import("../supabase/server");
+  const sb = createAdminClient().storage.from(BUCKET);
+  sbClips = {
+    async get(k) {
+      const { data, error } = await sb.download(`${k}.wav`);
+      if (error || !data) return null;
+      known.add(k);
+      return Buffer.from(await data.arrayBuffer());
+    },
+    async has(k) {
+      if (known.has(k)) return true;
+      const { data } = await sb.list("", { search: `${k}.wav`, limit: 1 });
+      const hit = !!data?.some((f) => f.name === `${k}.wav`);
+      if (hit) known.add(k);
+      return hit;
+    },
+    async put(k, w) {
+      const { error } = await sb.upload(`${k}.wav`, w, { contentType: "audio/wav", upsert: true });
+      if (error) throw new Error(`Saving the voice clip failed: ${error.message}`);
+      known.add(k);
+    },
+  };
+  return sbClips;
+}
+
+/** Same text + voice -> same clip. 20 hex characters (80 bits): unguessable, short enough for a URL. */
+export function clipKey(text: string, env: Record<string, string | undefined> = process.env): string {
+  const voice = ttsConfig(env)?.voice ?? "";
+  return createHash("sha256").update(`v1|${voice}|${text.replace(/\s+/g, " ").trim()}`).digest("hex").slice(0, 20);
+}
+export const CLIP_FILE = /^([a-f0-9]{20})(-[a-f0-9]{20}){0,7}\.wav$/;
+
+/** Make the clips that are missing (at most `limit`), one at a time. */
+export async function makeClips(clips: ClipStore, texts: string[], opts: { limit?: number; speak?: (t: string) => Promise<Buffer>; env?: Record<string, string | undefined> } = {}) {
+  const speak = opts.speak ?? ((t: string) => synthesize(t));
+  let made = 0;
+  const errors: string[] = [];
+  for (const t of [...new Set(texts.map((x) => x.trim()).filter(Boolean))]) {
+    if (made >= (opts.limit ?? 50)) break;
+    const k = clipKey(t, opts.env);
+    if (await clips.has(k)) continue;
+    try { await clips.put(k, await speak(t)); made++; } catch (e) { errors.push((e as Error).message); if (/quota|rejected/.test((e as Error).message)) break; }
+  }
+  return { made, ...(errors.length ? { errors: errors.slice(0, 3) } : {}) };
+}
+
+/**
+ * The audio address for a prompt made of `parts` (spoken one after another), or null when the
+ * natural voice is off or a clip is not ready. Missing clips are made right away within
+ * `budgetMs` (Exotel waits at most 5 s for the Gather answer); if that takes longer, this call
+ * uses the text and the clips are ready for the next one.
+ */
+export async function voiceUrl(parts: string[], opts: { clips?: ClipStore; budgetMs?: number; speak?: (t: string) => Promise<Buffer>; env?: Record<string, string | undefined> } = {}): Promise<string | null> {
+  const env = opts.env ?? process.env;
+  if (voiceMode(env) !== "on") return null;
+  const texts = parts.map((p) => p.trim()).filter(Boolean);
+  if (!texts.length || texts.length > 8) return null;
+  try {
+    const clips = opts.clips ?? await storageClips();
+    const keys = texts.map((t) => clipKey(t, env));
+    const missing = (await Promise.all(keys.map(async (k, i) => ((await clips.has(k)) ? null : texts[i])))).filter((t): t is string => !!t);
+    if (missing.length) {
+      const work = makeClips(clips, missing, { speak: opts.speak, env });
+      const done = await Promise.race([work.then((r) => r.made === missing.length), new Promise<false>((res) => setTimeout(() => res(false), opts.budgetMs ?? 2500))]);
+      if (!done) return null; // keeps going in the background; the next call gets the clips
+    }
+    return `${baseUrl(env)}/api/exotel/voice/${keys.join("-")}.wav`;
+  } catch (e) {
+    console.warn("[voice] falling back to Exotel's voice:", (e as Error).message);
+    return null;
+  }
+}
+
+/** The WAV for a /api/exotel/voice/<keys>.wav request, or null when a clip is missing. */
+export async function voiceFile(file: string, clips?: ClipStore): Promise<Buffer | null> {
+  if (!CLIP_FILE.test(file)) return null;
+  const store = clips ?? await storageClips();
+  const bufs = await Promise.all(file.replace(/\.wav$/, "").split("-").map((k) => store.get(k)));
+  if (bufs.some((b) => !b)) return null;
+  return joinWav(bufs as Buffer[]);
+}

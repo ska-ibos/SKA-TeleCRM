@@ -6,6 +6,7 @@ import { callLanguage, promptsFor, type HoldQueue } from "../constants";
 import * as Engine from "../routing/routing.engine";
 import { holdToneUrl } from "./hold-tone";
 import { speakable } from "../utils/speech";
+import { voiceUrl } from "../voice/voice.service";
 import type { EngineCtx } from "../routing/routing.engine";
 
 /**
@@ -159,23 +160,41 @@ export async function start(ctx: EngineCtx, p: ExotelParams): Promise<{ select: 
 }
 
 export interface GatherResponse {
-  gather_prompt: { text: string };
+  /** text Exotel reads, or (natural voice, 2026-12-02) a WAV it plays */
+  gather_prompt: { text?: string; audio_url?: string };
   max_input_digits: number;
   finish_on_key: string;
   input_timeout: number;
   repeat_menu: number;
-  repeat_gather_prompt: { text: string };
+  repeat_gather_prompt: { text?: string; audio_url?: string };
 }
 
 /** Gather applet (dynamic URL): the main menu, or the sticky sub-menu when one was offered. */
-export async function gather(ctx: EngineCtx, p: ExotelParams): Promise<GatherResponse> {
+export async function gather(ctx: EngineCtx, p: ExotelParams, opts: { voice?: (parts: string[]) => Promise<string | null> } = {}): Promise<GatherResponse> {
+  const g = await gatherParts(ctx, p);
+  const say = (parts: string[]) => speakable(parts.map((s) => s?.trim()).filter(Boolean).join(" "));
+  const res: GatherResponse = {
+    gather_prompt: { text: say(g.parts) },
+    max_input_digits: g.oneKey ? 1 : GATHER.maxDigits, finish_on_key: g.oneKey ? "" : "#", input_timeout: g.oneKey ? 6 : GATHER.inputTimeoutSec,
+    repeat_menu: GATHER.repeatMenu, repeat_gather_prompt: { text: say(g.repeat) },
+  };
+  // natural voice (2026-12-02): the same words as a WAV, when its clips are ready; else the text above
+  const voice = opts.voice ?? ((parts: string[]) => voiceUrl(parts));
+  const clean = (parts: string[]) => parts.map((s) => speakable(s?.trim() ?? "")).filter(Boolean);
+  const [a, b] = await Promise.all([voice(clean(g.parts)), voice(clean(g.repeat))]);
+  if (a && b) { res.gather_prompt = { audio_url: a }; res.repeat_gather_prompt = { audio_url: b }; }
+  return res;
+}
+
+/** What the Gather says, as sentences (each becomes one voice clip), and whether one key is enough. */
+async function gatherParts(ctx: EngineCtx, p: ExotelParams): Promise<{ parts: string[]; repeat: string[]; oneKey: boolean }> {
   const call = await ensureCall(ctx, p);
   const session = await sessionOf(ctx, call.id);
   const step = await Engine.currentStep(ctx, call.id);
   const cfg = await loadRoutingConfig(ctx.store);
   if (session?.state === "sticky_offer") {
-    const text = speakable(step.prompt ?? "Press 1 to connect to the person who assisted you, or press 2 for the CRM desk.");
-    return { gather_prompt: { text }, max_input_digits: 1, finish_on_key: "", input_timeout: 6, repeat_menu: GATHER.repeatMenu, repeat_gather_prompt: { text } };
+    const text = step.prompt ?? "Press 1 to connect to the person who assisted you, or press 2 for the CRM desk.";
+    return { parts: [text], repeat: [text], oneKey: true };
   }
   const chosen = session?.context.language; // set once the caller pressed 0
   // "You last spoke with Harsh, press 1 … press 2" before the menu (2026-12-02): one key
@@ -183,26 +202,21 @@ export async function gather(ctx: EngineCtx, p: ExotelParams): Promise<GatherRes
     const P0 = promptsFor(cfg.prompts, callLanguage(cfg.prompts, chosen));
     const client = !chosen && call.client_id ? await ctx.store.get<Client>("clients", call.client_id) : null;
     const welcome = client && P0.known_caller ? P0.known_caller.replaceAll("{name}", client.name) : "";
-    const text = speakable([welcome, chosen ? "" : P0.recording_notice, step.prompt].map((s) => s?.trim()).filter(Boolean).join(" "));
-    return { gather_prompt: { text }, max_input_digits: 1, finish_on_key: "", input_timeout: 6, repeat_menu: GATHER.repeatMenu, repeat_gather_prompt: { text: speakable(step.prompt) } };
+    return { parts: [welcome, chosen ? "" : P0.recording_notice, step.prompt], repeat: [step.prompt], oneKey: true };
   }
   const P = promptsFor(cfg.prompts, callLanguage(cfg.prompts, chosen));
   const menu = Engine.menuPrompt(cfg.prompts, chosen); // before a choice: language option + main-language menu
-  let text: string;
+  let parts: string[];
   if (session && session.attempts > 0) {
-    text = `${P.reprompt} ${menu}`; // after an invalid key: no welcome / recording notice again
+    parts = [P.reprompt, menu]; // after an invalid key: no welcome / recording notice again
   } else if (chosen || session?.context.lastOffer?.done) {
-    text = menu; // the caller just pressed 0 or answered the last-contact offer: welcome and recording notice were already heard
+    parts = [menu]; // the caller just pressed 0 or answered the last-contact offer: welcome and recording notice were already heard
   } else {
     const client = call.client_id ? await ctx.store.get<Client>("clients", call.client_id) : null;
     const welcome = client && P.known_caller ? P.known_caller.replaceAll("{name}", client.name) : "";
-    text = [welcome, P.recording_notice, menu].map((s) => s?.trim()).filter(Boolean).join(" ");
+    parts = [welcome, P.recording_notice, menu];
   }
-  return {
-    gather_prompt: { text: speakable(text) },
-    max_input_digits: GATHER.maxDigits, finish_on_key: "#", input_timeout: GATHER.inputTimeoutSec,
-    repeat_menu: GATHER.repeatMenu, repeat_gather_prompt: { text: speakable(`${P.reprompt} ${menu}`) },
-  };
+  return { parts, repeat: [P.reprompt, menu], oneKey: false };
 }
 
 /** Passthru after each Gather: apply the keypress (menu key / extension / sticky choice). */

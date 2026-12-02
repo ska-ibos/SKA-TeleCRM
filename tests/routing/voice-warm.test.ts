@@ -1,0 +1,26 @@
+import { describe, expect, it } from "vitest";
+import { voiceTexts, warmVoice } from "@/lib/voice/voice-warm";
+import { memoryClips } from "@/lib/voice/voice.service";
+import { pcmToWav } from "@/lib/voice/wav";
+import { setup } from "../helpers";
+
+describe("natural voice warm-up (2026-12-02)", () => {
+  it("prepares the menu, re-prompt and each person's offers in both languages", async () => {
+    const t = await setup();
+    await t.store.update("team_members", t.member("Hiren").id, { phone: "+919800011111" });
+    const texts = await voiceTexts(t.store);
+    expect(texts.some((x) => x.startsWith("For English, press 0. Single Key Advisory"))).toBe(true); // first menu
+    expect(texts.some((x) => x.startsWith("Welcome to Single Key Advisory"))).toBe(true); // after 0
+    expect(texts).toContain("For English, press 0. Pichhli baar aapki baat Hiren se hui thi. Hiren se baat karne ke liye 1 dabaiye. Baaki options ke liye 2 dabaiye.");
+    expect(texts.some((x) => x.includes("Hiren") && x.includes("GST"))).toBe(true); // sticky offer per department
+    expect(texts.some((x) => x.includes("Komal"))).toBe(false); // no mobile: never rung, so never offered
+    expect(texts.join(" ")).toContain("M I S");
+  });
+  it("makes a few clips per run", async () => {
+    const t = await setup();
+    const clips = memoryClips();
+    const r = await warmVoice(t.store, { clips, limit: 3, speak: async () => pcmToWav(Buffer.alloc(480), 24000) });
+    expect(r).toMatchObject({ made: 3 });
+    expect(clips.map.size).toBe(3);
+  });
+});

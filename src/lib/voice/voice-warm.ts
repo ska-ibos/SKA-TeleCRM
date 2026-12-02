@@ -1,0 +1,44 @@
+import type { Store } from "../data/types";
+import type { Department, DepartmentMember, TeamMember } from "@/types";
+import { loadRoutingConfig } from "../routing/department.service";
+import { callLanguage, mainLanguage, otherLanguage, promptsFor, type CallLanguage } from "../constants";
+import { languageOffered, lastContactPrompt, menuPrompt, stickyPrompt } from "../routing/routing.engine";
+import { speakable } from "../utils/speech";
+import { makeClips, storageClips, voiceMode, type ClipStore } from "./voice.service";
+
+/**
+ * The sentences callers hear most, so their clips are ready before a call needs them
+ * (2026-12-02): recording notice, menu (first time, after 0, after a wrong key), re-prompt,
+ * and for every active member with a mobile the "you last spoke with …" and per-department
+ * sticky offers, in each language callers can choose. Must match what Flow.gather asks for.
+ */
+export async function voiceTexts(store: Store): Promise<string[]> {
+  const cfg = await loadRoutingConfig(store);
+  const main = mainLanguage(cfg.prompts);
+  const langs: CallLanguage[] = languageOffered(cfg.prompts) ? [main, otherLanguage(main)] : [main];
+  const [team, depts, links] = await Promise.all([
+    store.list<TeamMember>("team_members", { eq: { is_active: true } }),
+    store.list<Department>("departments", { eq: { kind: "department", is_active: true } }),
+    store.list<DepartmentMember>("department_members"),
+  ]);
+  const people = team.filter((m) => m.phone);
+  const out: string[] = [menuPrompt(cfg.prompts, undefined)];
+  for (const lang of langs) {
+    const P = promptsFor(cfg.prompts, callLanguage(cfg.prompts, lang));
+    const chosen = lang === main ? undefined : lang;
+    out.push(P.recording_notice, P.reprompt, menuPrompt(cfg.prompts, lang));
+    for (const m of people) {
+      if (P.last_contact?.trim()) out.push(lastContactPrompt(cfg.prompts, chosen, m.full_name));
+      for (const d of depts) if (links.some((l) => l.department_id === d.id && l.team_member_id === m.id)) out.push(stickyPrompt(P.sticky_offer, m.full_name, d.name));
+    }
+  }
+  return [...new Set(out.map((t) => speakable(t?.trim() ?? "")).filter(Boolean))];
+}
+
+/** One warm-up run (background job): makes up to `limit` missing clips. */
+export async function warmVoice(store: Store, opts: { limit?: number; clips?: ClipStore; speak?: (t: string) => Promise<Buffer> } = {}) {
+  if (!opts.clips && voiceMode() === "off") return { skipped: "natural voice is off" };
+  const texts = await voiceTexts(store);
+  const r = await makeClips(opts.clips ?? await storageClips(), texts, { limit: opts.limit ?? 6, speak: opts.speak });
+  return { texts: texts.length, ...r };
+}
