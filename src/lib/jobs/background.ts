@@ -81,7 +81,7 @@ async function closeStaleExotelCalls() {
 }
 
 /** Log only runs that did something or failed, so the server window stays readable. */
-function logRun(out: Record<string, unknown>) {
+export function logRun(out: Record<string, unknown>) {
   const busy = Object.values(out).some((v) => {
     const r = v as Record<string, unknown> | undefined;
     return r && (r.error || r.errors || Number(r.archived) > 0 || Number(r.failed) > 0 || Number(r.done) > 0 || Number(r.closed) > 0 || Number(r.sent) > 0 || Number(r.made) > 0);
