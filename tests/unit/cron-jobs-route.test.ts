@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 
 /** /api/cron/jobs: the background jobs as a scheduled route on Vercel (2026-11-30). */
-vi.mock("@/lib/jobs/background", () => ({ runJobsOnce: vi.fn(async () => ({ calls: { checked: 0, closed: 0 } })) }));
+vi.mock("@/lib/jobs/background", () => ({ runJobsOnce: vi.fn(async () => ({ calls: { checked: 0, closed: 0 } })), logRun: vi.fn() }));
 
 const call = async (auth?: string) => {
   const { GET } = await import("@/app/api/cron/jobs/route");
