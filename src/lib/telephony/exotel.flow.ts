@@ -132,8 +132,8 @@ export function selectFor(step: Pick<RouteStep, "state">): Select {
 export function transferText(kind: "connecting" | "sorry", name: string, lang: "hi" | "en"): string {
   if (lang === "hi") {
     return kind === "connecting"
-      ? `Namaste, Single Key Advisory se. Aapko ${name} se joda ja raha hai. Kripya line par bane rahiye.`
-      : `Maaf kijiye, ${name} abhi call nahi le paaye. Hum aapko jald hi call karenge. Dhanyavaad.`;
+      ? `नमस्ते, सिंगल की एडवाइज़री से। आपको ${name} से जोड़ा जा रहा है। कृपया लाइन पर बने रहिए।`
+      : `माफ़ कीजिए, ${name} अभी कॉल नहीं ले पाए। हम आपको जल्द ही कॉल करेंगे। धन्यवाद।`;
   }
   return kind === "connecting"
     ? `Hello from Single Key Advisory. We are connecting you to ${name}. Please stay on the line.`
@@ -289,7 +289,7 @@ export const splitSentences = (s: string) => s.split(/(?<=[.!?।])\s+/).map((x)
 
 /** Said when the agent hangs up first and nobody else is put through (2026-11-30). */
 export const goodbyeText = (lang: "hi" | "en") => lang === "hi"
-  ? "Single Key Advisory ko call karne ke liye dhanyavaad."
+  ? "सिंगल की एडवाइज़री को कॉल करने के लिए धन्यवाद।"
   : "Thank you for calling Single Key Advisory. Goodbye.";
 
 export interface ConnectResponse {
@@ -345,9 +345,15 @@ async function currentGroup(ctx: EngineCtx, callId: string): Promise<TeamMember[
  */
 export async function connect(ctx: EngineCtx, p: ExotelParams): Promise<ConnectResponse> {
   const call = await ensureCall(ctx, p);
-  const failure = p.DialCallStatus ? DIAL_FAILURES[p.DialCallStatus] : undefined;
+  let failure = p.DialCallStatus ? DIAL_FAILURES[p.DialCallStatus] : undefined;
   if (Engine.isClientFirstLeg(call)) return connectLeg(ctx, call, p, failure);
   let session = await sessionOf(ctx, call.id);
+  // a failed ring counts only when it is one of the numbers we asked for (2026-12-04): a new
+  // Connect's first fetch repeats the previous Connect's result, which is not about this ring
+  const pending = session?.context.dialPending;
+  const whom = normalizePhone(p.DialWhomNumber);
+  const ours = !!pending?.length && (!whom || pending.includes(whom));
+  if (failure && session?.state === "dialing" && !ours) failure = undefined;
   if (failure && session?.state === "dialing") {
     const rung = (await currentGroup(ctx, call.id)).map((m) => m.id); // everyone rung last time failed
     const announcedBefore = !!session.context.announced;
@@ -359,6 +365,7 @@ export async function connect(ctx: EngineCtx, p: ExotelParams): Promise<ConnectR
     const last = normalizePhone(p.DialWhomNumber);
     if (announceRedirects() && !announcedBefore && session?.state === "dialing" && last) {
       await transition(ctx, call.id, () => Engine.markRedirectAnnounced(ctx, call.id));
+      await transition(ctx, call.id, () => Engine.noteDialPending(ctx, call.id, null)); // this Connect stops; the next one starts fresh
       const cfg = await loadRoutingConfig(ctx.store);
       return { fetch_after_attempt: true, destination: { numbers: [last] }, record: true, recording_channels: "dual",
         max_ringing_duration: 30, max_conversation_duration: 3600, music_on_hold: musicOnHold(cfg.hold_queue) };
@@ -385,6 +392,10 @@ export async function connect(ctx: EngineCtx, p: ExotelParams): Promise<ConnectR
     // earlier Connect and must not be dialled again
     const last = normalizePhone(p.DialWhomNumber);
     if (last) numbers = [last];
+  }
+  if (session?.state === "dialing") {
+    const asked = numbers.map((n) => normalizePhone(n)).filter((n): n is string => !!n);
+    await transition(ctx, call.id, () => Engine.noteDialPending(ctx, call.id, asked.length ? asked : null));
   }
   const cfg = await loadRoutingConfig(ctx.store);
   return {

@@ -189,7 +189,7 @@ describe("fallbacks, after hours, transfers, state guards", () => {
     const t = await setup();
     const s = await E.startInbound(t.ctx(new Date(iso)), { from: t.phone });
     expect(s.action).toBe("voicemail");
-    expect(s.prompt).toMatch(/Somvaar se Shanivaar/);
+    expect(s.prompt).toMatch(/सोमवार से शनिवार/);
     const [r] = await t.store.list<Reminder>("reminders", { eq: { call_id: s.callId } });
     expect(r.source).toBe("after_hours");
     expect(new Date(r.due_at).getTime()).toBeGreaterThan(new Date(iso).getTime());

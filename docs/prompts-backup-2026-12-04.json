@@ -1,0 +1,15 @@
+{
+  "_note": "Hindi (non-_en) IVR messages as saved in tc_routing_config 'prompts' before they were rewritten in Devanagari on 2026-12-04 (docs/natural-voice.md). English (_en) messages were not changed. To restore one, paste it in Settings -> IVR messages.",
+  "after_hours": "Single Key Advisory ko call karne ke liye dhanyavaad. Hamara office {days}, {opens} se {closes} tak khula rehta hai. Hum agle working din aapko call karenge.",
+  "connecting": "Aapko {name} se connect kiya ja raha hai. Agli baar seedha {name} se baat karne ke liye extension {extension} ke baad hash dabaiye.",
+  "greeting": "Welcome to Single Key Advisory.\n\nIf you know the extension number of the team member you wish to speak with, please dial the extension number followed by the hash (#) key.\n- Press 1 for our CRM Team.\n- Press 2 for Missed Calls.\n- Press 3 for FA 360.\n- Press 4 for Internal Audit.\n- Press 5 for M I S.\n- Press 6 for GST.\n- Press 7 for Income Tax.\n- Press 8 for Accounting.\n- Press 9 for ROC.",
+  "hold": "Hamari team ke sabhi sadasya abhi doosri call par hain. Kripya line par bane rahiye, agle uplabdh sadasya se aapko joda jayega.",
+  "known_caller": "Namaste {name} ji!",
+  "language_option": "Hindi mein baat karne ke liye 0 dabaiye.",
+  "last_contact": "Pichhli baar aapki baat {name} se hui thi. {name} se baat karne ke liye 1 dabaiye. Baaki options ke liye 2 dabaiye.",
+  "recording_notice": "Yeh call record ki ja rahi hai.",
+  "redirecting": "{name} abhi uplabdh nahi hain, isliye aapki call hamari team ko transfer ki ja rahi hai. Kripya line par bane rahiye.",
+  "reprompt": "Maaf kijiye, humein sahi input nahi mila. Kripya dobara koshish karein.",
+  "sticky_offer": "{department} ke liye aapki pichhli baat {name} se hui thi. {name} se baat karne ke liye 1 dabaiye, nahi toh 2 dabaiye.",
+  "voicemail": "Abhi hamari team vyast hai. Beep ke baad apna sandesh chhodiye, hum aapko jald hi call karenge."
+}

@@ -15,7 +15,7 @@ describe("speakable", () => {
 describe("redirect announcement", () => {
   it("names who missed the call and who it goes to, in the caller's language", () => {
     expect(redirectAnnouncement("Hiren", "Prachi", "en")).toBe("Hiren could not take the call. Your call is being transferred to Prachi.");
-    expect(redirectAnnouncement("Hiren", "Prachi", "hi")).toBe("Hiren abhi call nahi le paaye. Aapki call Prachi ko transfer ki ja rahi hai.");
+    expect(redirectAnnouncement("Hiren", "Prachi", "hi")).toBe("Hiren अभी कॉल नहीं ले पाए। आपकी कॉल Prachi को ट्रांसफ़र की जा रही है।");
     expect(redirectAnnouncement(null, null, "en")).toBe("Your call is being transferred to our team.");
     expect(connectingTo("Prachi", "en")).toBe("We are connecting you to Prachi.");
   });

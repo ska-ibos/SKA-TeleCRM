@@ -139,6 +139,8 @@ Notes:
 
 **Built in flow 1374245 on 2026-12-04 and switched on:** Switch Case `a79b16` got a new case **say** with a new Greeting **`a8e386d`** (text from the same `/api/exotel/flow/prompt` URL as the dial Greeting `aee7100`; next = the Gather `a169ff7`). The cases **menu** and **sticky** now point to `a8e386d` instead of straight to the Gather. `EXOTEL_MENU_VIA_GREETING=on` in Vercel. To undo: set it to `off` (the Greeting then only says "Please hold.") or point menu/sticky back to `a169ff7`.
 
+**Ringing the announced person (fix 2026-12-04).** A new Connect's first fetch still carries the previous Connect's `DialCallStatus`/`DialWhomNumber`. TeleCRM counted that left-over "no-answer" against the person it was about to ring, so after "transferred to Sakshi" Sakshi was skipped and the previous number rang again. Now the session remembers the numbers it last asked Exotel to ring (`context.dialPending`, `Engine.noteDialPending`) and a failed ring counts only for one of those.
+
 ### How the steps map to the routing engine
 
 | Exotel event | Engine |

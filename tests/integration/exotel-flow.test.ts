@@ -95,7 +95,7 @@ describe("Exotel call flow", () => {
     const c2 = await Flow.connect(t.ctx(MON_11AM), t.q(s, { DialCallStatus: "no-answer", DialWhomNumber: "09811100002" }));
     expect(c2.destination.numbers).toEqual([PHONES.Jinofer]);
     // 2026-12-01: the caller is told who missed it and who the call goes to now
-    expect(c2.start_call_playback).toEqual({ playback_to: "both", type: "text", value: "Hiren abhi call nahi le paaye. Aapki call Jinofer ko transfer ki ja rahi hai." });
+    expect(c2.start_call_playback).toEqual({ playback_to: "both", type: "text", value: "Hiren अभी कॉल नहीं ले पाए। आपकी कॉल Jinofer को ट्रांसफ़र की जा रही है।" });
     // the first Connect of a call has no announcement
     expect((await Flow.connect(t.ctx(MON_11AM), t.q(t.sid()))).start_call_playback).toBeUndefined();
     // CRM desk busy too -> same number again, so Exotel stops and takes "nobody answered" -> Voicemail
@@ -125,7 +125,7 @@ describe("Exotel call flow", () => {
     const s = t.sid();
     const sunday = new Date("2026-11-08T05:30:00Z");
     expect((await Flow.start(t.ctx(sunday), t.q(s))).select).toBe("voicemail");
-    expect(await Flow.prompt(t.ctx(sunday), t.q(s))).toMatch(/Somvaar se Shanivaar/);
+    expect(await Flow.prompt(t.ctx(sunday), t.q(s))).toMatch(/सोमवार से शनिवार/);
   });
 
   it("duplicate or late callbacks replay instead of failing the call", async () => {
@@ -555,6 +555,23 @@ describe("missed ring: the caller hears who the call goes to before the next rin
     expect(r.dial).toBe(false);
     expect((await t.callOf(s)).status).toBe("voicemail");
     expect(await t.store.list<Reminder>("reminders", { eq: { call_id: (await t.callOf(s)).id } })).toHaveLength(1);
+  });
+
+  it("the next Connect's first fetch repeats the old 'no-answer': it must still ring the announced person (Sakshi bug, 2026-12-04)", async () => {
+    process.env.EXOTEL_ANNOUNCE_REDIRECT = "on";
+    const t = await setupLive();
+    const { s } = await missedHiren(t);
+    expect(await Flow.prompt(t.ctx(MON_11AM), t.q(s))).toMatch(/Jinofer/); // "… transferred to Jinofer"
+    await Flow.redial(t.ctx(MON_11AM), t.q(s));
+    // Exotel's first fetch of the redial Connect still carries Hiren's result
+    const next = await Flow.connect(t.ctx(MON_11AM), t.q(s, { DialCallStatus: "no-answer", DialWhomNumber: "09811100002" }));
+    expect(next.destination.numbers).toEqual([PHONES.Jinofer]);
+    const trail = (await t.store.list<CallSession>("call_sessions", { eq: { call_id: (await t.callOf(s)).id } }))[0].context.trail!.join(" | ");
+    expect(trail).not.toContain("Jinofer: no answer");
+    // Jinofer's own miss does count
+    await Flow.connect(t.ctx(MON_11AM), t.q(s, { DialCallStatus: "no-answer", DialWhomNumber: "09811100001" }));
+    const trail2 = (await t.store.list<CallSession>("call_sessions", { eq: { call_id: (await t.callOf(s)).id } }))[0].context.trail!.join(" | ");
+    expect(trail2).toContain("Jinofer: no answer");
   });
 
   it("off (default): re-dials inside the Connect and plays the message when the next person answers", async () => {

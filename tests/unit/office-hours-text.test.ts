@@ -10,13 +10,13 @@ import { setPrompts, setup } from "../helpers";
 describe("office hours as spoken words", () => {
   it("days: ranges, short runs, lists and every day", () => {
     expect(spokenDays([1, 2, 3, 4, 5, 6], "en")).toBe("Monday to Saturday");
-    expect(spokenDays([6, 5, 4, 3, 2, 1], "hi")).toBe("Somvaar se Shanivaar");
+    expect(spokenDays([6, 5, 4, 3, 2, 1], "hi")).toBe("सोमवार से शनिवार");
     expect(spokenDays([1, 2, 3, 4, 5], "en")).toBe("Monday to Friday");
     expect(spokenDays([1, 3, 5], "en")).toBe("Monday, Wednesday and Friday");
-    expect(spokenDays([1, 2, 4, 5, 6], "hi")).toBe("Somvaar aur Mangalvaar aur Guruvaar se Shanivaar");
+    expect(spokenDays([1, 2, 4, 5, 6], "hi")).toBe("सोमवार और मंगलवार और गुरुवार से शनिवार");
     expect(spokenDays([1, 2, 3, 4, 5, 6, 0], "en")).toBe("every day");
     expect(spokenDays([6, 0], "en")).toBe("Saturday and Sunday");
-    expect(spokenDays([0, 1, 2, 3, 4, 5, 6], "hi")).toBe("har din");
+    expect(spokenDays([0, 1, 2, 3, 4, 5, 6], "hi")).toBe("हर दिन");
   });
 
   it("times in English and Hindi", () => {
@@ -24,17 +24,17 @@ describe("office hours as spoken words", () => {
     expect(spokenTime("10:00", "en")).toBe("10 AM");
     expect(spokenTime("09:30", "en")).toBe("9:30 AM");
     expect(spokenTime("12:00", "en")).toBe("12 noon");
-    expect(spokenTime("18:00", "hi")).toBe("shaam 6 baje");
-    expect(spokenTime("10:00", "hi")).toBe("subah 10 baje");
-    expect(spokenTime("13:00", "hi")).toBe("dopahar 1 baje");
-    expect(spokenTime("09:30", "hi")).toBe("subah 9 baj kar 30 minute");
-    expect(spokenTime("21:00", "hi")).toBe("raat 9 baje");
+    expect(spokenTime("18:00", "hi")).toBe("शाम 6 बजे");
+    expect(spokenTime("10:00", "hi")).toBe("सुबह 10 बजे");
+    expect(spokenTime("13:00", "hi")).toBe("दोपहर 1 बजे");
+    expect(spokenTime("09:30", "hi")).toBe("सुबह 9 बजकर 30 मिनट");
+    expect(spokenTime("21:00", "hi")).toBe("रात 9 बजे");
   });
 
   it("fills the placeholders and leaves other text alone", () => {
     const oh = { days: [1, 2, 3, 4, 5, 6], start: "10:00", end: "18:00" };
     expect(fillOfficeHours(DEFAULT_ENGLISH_PROMPTS.after_hours, oh, "en")).toBe("Thank you for calling Single Key Advisory. Our office is open Monday to Saturday, 10 AM to 6 PM. We will call you back on the next working day.");
-    expect(fillOfficeHours(DEFAULT_AFTER_HOURS_PROMPT, oh, "hi")).toContain("Somvaar se Shanivaar, subah 10 baje se shaam 6 baje tak khula rehta hai");
+    expect(fillOfficeHours(DEFAULT_AFTER_HOURS_PROMPT, oh, "hi")).toContain("सोमवार से शनिवार, सुबह 10 बजे se शाम 6 बजे tak khula rehta hai");
     expect(fillOfficeHours("No hours here.", oh, "en")).toBe("No hours here.");
   });
 });

@@ -45,6 +45,8 @@ export interface CallSession {
   context: { fallback?: "crm" | "voicemail"; pool?: "crm" | "department"; poolDept?: string | null; tried?: string[]; trail?: string[]; transferId?: string; departmentId?: string | null; candidateClientIds?: string[]; language?: "hi" | "en";
     /** "You last spoke with X, press 1" before the menu (2026-12-02); done = answered or skipped. */
     lastOffer?: { agentId: string; departmentId?: string | null; done?: boolean } | null; redirectedFrom?: string | null; /** the caller was told who the call goes to after a missed ring (2026-12-01) */ announced?: boolean;
+    /** numbers TeleCRM last asked Exotel to ring (2026-12-04): only a failed ring of one of these counts */
+    dialPending?: string[] | null;
     /** Hold queue (2026-11-27): when the caller was put on hold and how many rings since. */
     hold?: { since: string; rings: number } | null;
     /**

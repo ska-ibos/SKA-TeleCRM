@@ -6,12 +6,12 @@ import type { CallLanguage, OfficeHours } from "../constants";
  * message is spoken, so changing the hours changes what callers hear.
  *
  *   English: "Monday to Saturday", "10 AM", "6:30 PM"
- *   Hindi (Roman script, as the other prompts): "Somvaar se Shanivaar", "subah 10 baje", "shaam 6 baj kar 30 minute"
+ *   Hindi (Devanagari since 2026-12-04, read by the Hindi voice): "सोमवार से शनिवार", "सुबह 10 बजे", "शाम 6 बजकर 30 मिनट"
  */
 export const OFFICE_HOURS_PLACEHOLDERS = ["{days}", "{opens}", "{closes}"] as const;
 
 const EN_DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-const HI_DAYS = ["Ravivaar", "Somvaar", "Mangalvaar", "Budhvaar", "Guruvaar", "Shukravaar", "Shanivaar"];
+const HI_DAYS = ["रविवार", "सोमवार", "मंगलवार", "बुधवार", "गुरुवार", "शुक्रवार", "शनिवार"];
 /** Week order for speaking: Monday first, Sunday last. */
 const WEEK = [1, 2, 3, 4, 5, 6, 0];
 
@@ -30,12 +30,12 @@ function runs(days: number[]): number[][] {
 export function spokenDays(days: number[], lang: CallLanguage): string {
   const names = lang === "en" ? EN_DAYS : HI_DAYS;
   const uniq = [...new Set(days.filter((d) => d >= 0 && d <= 6))];
-  if (uniq.length === 7) return lang === "en" ? "every day" : "har din";
+  if (uniq.length === 7) return lang === "en" ? "every day" : "हर दिन";
   const parts = runs(uniq).map((r) => r.length >= 3
-    ? `${names[r[0]]} ${lang === "en" ? "to" : "se"} ${names[r.at(-1)!]}`
-    : r.map((d) => names[d]).join(lang === "en" ? " and " : " aur "));
+    ? `${names[r[0]]} ${lang === "en" ? "to" : "से"} ${names[r.at(-1)!]}`
+    : r.map((d) => names[d]).join(lang === "en" ? " and " : " और "));
   if (parts.length <= 1) return parts[0] ?? "";
-  return `${parts.slice(0, -1).join(", ")} ${lang === "en" ? "and" : "aur"} ${parts.at(-1)}`;
+  return `${parts.slice(0, -1).join(", ")} ${lang === "en" ? "and" : "और"} ${parts.at(-1)}`;
 }
 
 /** "18:00" -> "6 PM" / "shaam 6 baje"; "09:30" -> "9:30 AM" / "subah 9 baj kar 30 minute". */
@@ -49,8 +49,8 @@ export function spokenTime(hhmm: string, lang: CallLanguage): string {
     if (h === 0 && min === 0) return "midnight";
     return `${h12}${min ? `:${m[2]}` : ""} ${h < 12 ? "AM" : "PM"}`;
   }
-  const period = h >= 5 && h < 12 ? "subah" : h >= 12 && h < 16 ? "dopahar" : h >= 16 && h < 20 ? "shaam" : "raat";
-  return `${period} ${h12} ${min ? `baj kar ${min} minute` : "baje"}`;
+  const period = h >= 5 && h < 12 ? "सुबह" : h >= 12 && h < 16 ? "दोपहर" : h >= 16 && h < 20 ? "शाम" : "रात";
+  return `${period} ${h12} ${min ? `बजकर ${min} मिनट` : "बजे"}`;
 }
 
 /** Fill {days}, {opens}, {closes} in a caller message. Other text is left as it is. */

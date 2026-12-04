@@ -138,13 +138,13 @@ export const languageOffered = (p: Prompts) => !!p.language_option?.trim();
 /** What the caller hears when an agent hands them over on the same call (2026-11-30). */
 export function transferPrompt(name: string, lang: "hi" | "en"): string {
   return lang === "hi"
-    ? `Kripya line par bane rahiye. Aapko ${name} se joda ja raha hai.`
+    ? `कृपया लाइन पर बने रहिए। आपको ${name} से जोड़ा जा रहा है।`
     : `Please stay on the line. We are connecting you to ${name}.`;
 }
 
 /** "We are connecting you to Prachi." (2026-12-01) */
 export const connectingTo = (name: string, lang: "hi" | "en") =>
-  lang === "hi" ? `Aapko ${name} se joda ja raha hai.` : `We are connecting you to ${name}.`;
+  lang === "hi" ? `आपको ${name} से जोड़ा जा रहा है।` : `We are connecting you to ${name}.`;
 
 /**
  * Said when the ringing agent did not pick up and the call moves on to the next person, inside
@@ -152,8 +152,9 @@ export const connectingTo = (name: string, lang: "hi" | "en") =>
  * the Connect's start_call_playback when the next person answers (2026-12-01).
  */
 export function redirectAnnouncement(from: string | null | undefined, to: string | null, lang: "hi" | "en"): string {
-  const who = to ?? (lang === "hi" ? "hamari team" : "our team");
-  if (lang === "hi") return `${from ? `${from} abhi call nahi le paaye. ` : ""}Aapki call ${who} ko transfer ki ja rahi hai.`;
+  const who = to ?? (lang === "hi" ? "हमारी टीम" : "our team");
+  // Hindi in Devanagari (2026-12-04), so the Hindi voice reads it as Hindi
+  if (lang === "hi") return `${from ? `${from} अभी कॉल नहीं ले पाए। ` : ""}आपकी कॉल ${who} को ट्रांसफ़र की जा रही है।`;
   return `${from ? `${from} could not take the call. ` : ""}Your call is being transferred to ${who}.`;
 }
 
@@ -559,6 +560,19 @@ export async function markRedirectAnnounced(ctx: EngineCtx, callId: string): Pro
   if (l.session.state === "dialing" && !l.session.context.announced) {
     await save(ctx, l, {}, { context: { announced: true } }, "Caller told who the call goes to (message before the next ring)");
   }
+  return currentStep(ctx, callId);
+}
+
+/**
+ * Remember which numbers Exotel was just asked to ring (2026-12-04), or null when the Connect was
+ * told to stop. A later Connect's FIRST fetch still carries the previous Connect's
+ * DialCallStatus/DialWhomNumber; without this, that left-over "no-answer" was counted against
+ * the person about to be rung (Sakshi was skipped and the previous number rang again).
+ */
+export async function noteDialPending(ctx: EngineCtx, callId: string, numbers: string[] | null): Promise<RouteStep> {
+  const l = await load(ctx, callId);
+  const same = JSON.stringify(l.session.context.dialPending ?? null) === JSON.stringify(numbers);
+  if (!same) await save(ctx, l, {}, { context: { dialPending: numbers } });
   return currentStep(ctx, callId);
 }
 

@@ -63,7 +63,7 @@ describe("client-first transfer", () => {
 
     // the flow runs for the outbound call
     expect((await Flow.start(t.ctx(now), leg("CA-cb-1"))).select).toBe("dial");
-    expect(await Flow.prompt(t.ctx(now), leg("CA-cb-1"))).toBe("Namaste, Single Key Advisory se. Aapko Hiren se joda ja raha hai. Kripya line par bane rahiye.");
+    expect(await Flow.prompt(t.ctx(now), leg("CA-cb-1"))).toBe("नमस्ते, सिंगल की एडवाइज़री से। आपको Hiren से जोड़ा जा रहा है। कृपया लाइन पर बने रहिए।");
     const c = await Flow.connect(t.ctx(now), leg("CA-cb-1"));
     expect(c.destination.numbers).toEqual(["+919811100002"]);
     expect(c.record).toBe(true);
