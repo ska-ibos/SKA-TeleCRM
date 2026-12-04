@@ -185,7 +185,7 @@ export async function gather(ctx: EngineCtx, p: ExotelParams, opts: { voice?: (p
   const res: GatherResponse = {
     gather_prompt: { text: say(g.parts) },
     max_input_digits: g.oneKey ? 1 : GATHER.maxDigits, finish_on_key: g.oneKey ? "" : "#", input_timeout: g.oneKey ? 6 : GATHER.inputTimeoutSec,
-    repeat_menu: GATHER.repeatMenu, repeat_gather_prompt: { text: say(g.repeat) },
+    repeat_menu: g.noRepeat ? 0 : GATHER.repeatMenu, repeat_gather_prompt: { text: say(g.repeat) },
   };
   // natural voice (2026-12-02): the same words as a WAV, when its clips are ready; else the text above
   const voice = opts.voice ?? ((parts: string[]) => voiceUrl(parts));
@@ -203,7 +203,12 @@ export async function gather(ctx: EngineCtx, p: ExotelParams, opts: { voice?: (p
 }
 
 /** What the Gather says, as sentences (each becomes one voice clip), and whether one key is enough. */
-async function gatherParts(ctx: EngineCtx, p: ExotelParams): Promise<{ parts: string[]; repeat: string[]; oneKey: boolean; welcome?: string }> {
+/**
+ * What the Gather says (2026-12-04: each thing once per call): the offer is not repeated, and
+ * "press 0 for Hindi" is part of the first prompt only; later menus and every repeat leave it out
+ * (key 0 still works).
+ */
+async function gatherParts(ctx: EngineCtx, p: ExotelParams): Promise<{ parts: string[]; repeat: string[]; oneKey: boolean; welcome?: string; noRepeat?: boolean }> {
   const call = await ensureCall(ctx, p);
   const session = await sessionOf(ctx, call.id);
   const step = await Engine.currentStep(ctx, call.id);
@@ -219,19 +224,20 @@ async function gatherParts(ctx: EngineCtx, p: ExotelParams): Promise<{ parts: st
     const client = !chosen && call.client_id ? await ctx.store.get<Client>("clients", call.client_id) : null;
     const welcome = client && P0.known_caller ? P0.known_caller.replaceAll("{name}", client.name) : "";
     // not one key only: an extension typed here ("12#") must reach the engine whole (2026-12-04)
-    return { parts: [welcome, chosen ? "" : P0.recording_notice, step.prompt], repeat: [step.prompt], oneKey: false, welcome: welcome || undefined };
+    return { parts: [welcome, chosen ? "" : P0.recording_notice, step.prompt], repeat: [step.prompt], oneKey: false, welcome: welcome || undefined, noRepeat: true };
   }
   const P = promptsFor(cfg.prompts, callLanguage(cfg.prompts, chosen));
-  const menu = Engine.menuPrompt(cfg.prompts, chosen); // before a choice: language option + main-language menu
+  const first = Engine.menuPrompt(cfg.prompts, chosen); // the first prompt of the call: language option + menu
+  const menu = Engine.menuOnly(cfg.prompts, chosen); // every later menu and every repeat: the menu alone
   let parts: string[];
   if (session && session.attempts > 0) {
     parts = [P.reprompt, menu]; // after an invalid key: no welcome / recording notice again
   } else if (chosen || session?.context.lastOffer?.done) {
-    parts = [menu]; // the caller just pressed 0 or answered the last-contact offer: welcome and recording notice were already heard
+    parts = [menu]; // the caller just pressed 0 or answered the last-contact offer: welcome, notice and language option were already heard
   } else {
     const client = call.client_id ? await ctx.store.get<Client>("clients", call.client_id) : null;
     const welcome = client && P.known_caller ? P.known_caller.replaceAll("{name}", client.name) : "";
-    parts = [welcome, P.recording_notice, menu];
+    parts = [welcome, P.recording_notice, first];
     return { parts, repeat: [P.reprompt, menu], oneKey: false, welcome: welcome || undefined };
   }
   return { parts, repeat: [P.reprompt, menu], oneKey: false };

@@ -204,7 +204,9 @@ describe("language choice: English first (default settings)", () => {
     const g = await Flow.gather(t.ctx(MON_11AM), t.q(s));
     expect(g.gather_prompt.text).toBe(
       "Hello Tapovan Impex! This call is being recorded. Hindi mein baat karne ke liye 0 dabaiye. Welcome to Single Key Advisory. If you know the extension of the team member you want, dial the extension followed by hash. For our C R M team, press 1. For a missed call, press 2. For F A 360, press 3. For Internal Audit, press 4. For M I S, press 5. For G S T, press 6. For Income Tax, press 7. For Accounting, press 8. For R O C, press 9."); // short forms spelled out for the phone voice (2026-12-01)
-    expect(g.repeat_gather_prompt.text).toMatch(/^Sorry, we did not get a valid input. Please try again. Hindi mein baat karne ke liye 0 dabaiye./);
+    // the repeat leaves the language option out: it is said once per call (2026-12-04)
+    expect(g.repeat_gather_prompt.text).toMatch(/^Sorry, we did not get a valid input. Please try again. Welcome to Single Key Advisory/);
+    expect(g.repeat_gather_prompt.text).not.toContain("Hindi mein");
     // no 0: the call stays in English
     await Flow.input(t.ctx(MON_11AM), t.q(s, { digits: "99" }));
     expect((await Flow.gather(t.ctx(MON_11AM), t.q(s))).gather_prompt.text).toMatch(/^Sorry, we did not get a valid input/);
@@ -263,7 +265,7 @@ describe("language choice: Hindi as the main language (Settings -> Main language
     await Flow.start(t.ctx(MON_11AM), t.q(s));
     const hi = await Flow.gather(t.ctx(MON_11AM), t.q(s));
     expect(hi.gather_prompt.text).toContain("For English, press 0. Single Key Advisory mein aapka swagat hai");
-    expect(hi.repeat_gather_prompt.text).toContain("For English, press 0.");
+    expect(hi.repeat_gather_prompt.text).not.toContain("For English, press 0."); // said once per call (2026-12-04)
 
     const r = await Flow.input(t.ctx(MON_11AM), t.q(s, { digits: '"0"' }));
     expect(r.select).toBe("menu");
@@ -409,7 +411,9 @@ describe("sticky agent offered before the menu (2026-12-02)", () => {
     expect(offer).toMatchObject({ max_input_digits: 7, finish_on_key: "#" }); // an extension can be typed here too (2026-12-04)
     expect((await Flow.input(t.ctx(MON_11AM), t.q(s, { digits: "2" }))).select).toBe("menu");
     const menu = await Flow.gather(t.ctx(MON_11AM), t.q(s));
-    expect(menu.gather_prompt.text).toMatch(/^For English, press 0. Single Key Advisory mein aapka swagat hai/);
+    // the language option was in the offer: the menu after it leaves it out (said once per call, 2026-12-04)
+    expect(menu.gather_prompt.text).toMatch(/^Single Key Advisory mein aapka swagat hai/);
+    expect(offer.repeat_menu).toBe(0); // the offer is said once, not repeated
   });
 });
 

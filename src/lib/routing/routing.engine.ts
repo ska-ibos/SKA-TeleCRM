@@ -131,6 +131,9 @@ export function lastContactPrompt(p: Prompts, chosen: "hi" | "en" | undefined, n
   return (chosen ? [text] : [p.language_option, text]).map((x) => x?.trim()).filter(Boolean).join(" ");
 }
 
+/** The menu alone, without the language option: for every menu after the first prompt of the call (2026-12-04: "press 0 for Hindi" is said once per call). */
+export const menuOnly = (p: Prompts, chosen: "hi" | "en" | undefined) => promptsFor(p, callLanguage(p, chosen)).greeting;
+
 /** True when callers are offered the other language on key 0. */
 export const languageOffered = (p: Prompts) => !!p.language_option?.trim();
 
