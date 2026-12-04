@@ -60,12 +60,36 @@ describe("Gemini text-to-speech", () => {
   });
 });
 
+describe("Microsoft Edge voice (free, 2026-12-04)", () => {
+  it("decodes Edge's MP3 into an 8 kHz WAV", async () => {
+    const { mp3ToWav } = await import("@/lib/voice/edge-tts");
+    const { readFileSync } = await import("node:fs");
+    const wav = await mp3ToWav(readFileSync("tests/fixtures/edge-voice-sample.mp3"));
+    expect(wav.readUInt32LE(24)).toBe(8000);
+    const seconds = pcmOf(wav).length / 2 / 8000;
+    expect(seconds).toBeGreaterThan(9);
+    expect(seconds).toBeLessThan(11);
+  });
+  it("checks the voice name, converts samples, and keys clips by provider and voice", async () => {
+    const { edgeVoice, floatToPcm16 } = await import("@/lib/voice/edge-tts");
+    const { voiceId, voiceProvider } = await import("@/lib/voice/voice.service");
+    expect(edgeVoice({})).toBe("en-IN-NeerjaNeural");
+    expect(() => edgeVoice({ EDGE_TTS_VOICE: "Neerja; rm -rf" })).toThrow(/EDGE_TTS_VOICE/);
+    expect(floatToPcm16(new Float32Array([0, 1, -1, 2])).readInt16LE(2)).toBe(32767);
+    expect(voiceProvider({})).toBe("edge");
+    expect(voiceId({})).toBe("edge:en-IN-NeerjaNeural");
+    expect(clipKey("Hello", {})).not.toBe(clipKey("Hello", { EDGE_TTS_VOICE: "en-IN-PrabhatNeural" }));
+    expect(clipKey("Hello", {})).not.toBe(clipKey("Hello", { VOICE_PROVIDER: "gemini", GEMINI_API_KEY: "k" }));
+  });
+});
+
 describe("natural voice for the IVR", () => {
-  it("is on only with the switch, the Gemini key and an https address", () => {
+  it("is on only with the switch and an https address (and the key when Gemini is chosen)", () => {
     expect(voiceMode(ENV)).toBe("on");
     expect(voiceMode({ ...ENV, EXOTEL_NATURAL_VOICE: "warm" })).toBe("warm");
     expect(voiceMode({ ...ENV, EXOTEL_NATURAL_VOICE: "yes" })).toBe("off");
-    expect(voiceMode({ ...ENV, GEMINI_API_KEY: "" })).toBe("off");
+    expect(voiceMode({ ...ENV, GEMINI_API_KEY: "" })).toBe("on"); // Edge (default) needs no key
+    expect(voiceMode({ ...ENV, GEMINI_API_KEY: "", VOICE_PROVIDER: "gemini" })).toBe("off");
     expect(voiceMode({ ...ENV, APP_BASE_URL: "http://insecure.example.com" })).toBe("off");
   });
 

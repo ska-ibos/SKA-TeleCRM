@@ -14,6 +14,8 @@
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.118.0",
     "lucide-react": "^1.65.0",
+    "mpg123-decoder": "1.0.3",
+    "msedge-tts": "2.1.1",
     "next": "^16.4.6",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

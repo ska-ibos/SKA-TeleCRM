@@ -1,6 +1,22 @@
 import { createHash } from "node:crypto";
 import { joinWav } from "./wav";
 import { synthesize, ttsConfig } from "./gemini-tts";
+import { edgeVoice, synthesizeEdge } from "./edge-tts";
+
+/**
+ * Which voice makes the clips (2026-12-04): VOICE_PROVIDER = "edge" (default: free Microsoft
+ * Edge neural voice, see edge-tts.ts) or "gemini" (needs GEMINI_API_KEY with billing).
+ */
+export type VoiceProvider = "edge" | "gemini";
+export const voiceProvider = (env: Record<string, string | undefined> = process.env): VoiceProvider =>
+  env.VOICE_PROVIDER?.trim().toLowerCase() === "gemini" ? "gemini" : "edge";
+/** The clip's voice, part of its key: changing the voice makes new clips. */
+export function voiceId(env: Record<string, string | undefined> = process.env): string {
+  return voiceProvider(env) === "gemini" ? `gemini:${ttsConfig(env)?.voice ?? ""}` : `edge:${edgeVoice(env)}`;
+}
+/** Speak with the configured provider. */
+export const speakWith = (env: Record<string, string | undefined> = process.env) =>
+  (t: string) => (voiceProvider(env) === "gemini" ? synthesize(t, { env }) : synthesizeEdge(t, { env }));
 
 /**
  * Natural voice for the IVR (2026-12-02). Every sentence TeleCRM gives Exotel to speak is turned
@@ -15,7 +31,8 @@ import { synthesize, ttsConfig } from "./gemini-tts";
 export type VoiceMode = "off" | "warm" | "on";
 export function voiceMode(env: Record<string, string | undefined> = process.env): VoiceMode {
   const m = env.EXOTEL_NATURAL_VOICE?.trim().toLowerCase();
-  if ((m !== "on" && m !== "warm") || !env.GEMINI_API_KEY?.trim() || !baseUrl(env)) return "off";
+  if ((m !== "on" && m !== "warm") || !baseUrl(env)) return "off";
+  if (voiceProvider(env) === "gemini" && !env.GEMINI_API_KEY?.trim()) return "off";
   return m;
 }
 const baseUrl = (env: Record<string, string | undefined> = process.env) => {
@@ -64,14 +81,15 @@ export async function storageClips(): Promise<ClipStore> {
 
 /** Same text + voice -> same clip. v2 (2026-12-02): clips without the spoken style instruction. 20 hex characters (80 bits): unguessable, short enough for a URL. */
 export function clipKey(text: string, env: Record<string, string | undefined> = process.env): string {
-  const voice = ttsConfig(env)?.voice ?? "";
-  return createHash("sha256").update(`v2|${voice}|${text.replace(/\s+/g, " ").trim()}`).digest("hex").slice(0, 20);
+  // v2 keys kept for Gemini clips already made; Edge clips get their own (v3)
+  const voice = voiceProvider(env) === "gemini" ? ttsConfig(env)?.voice ?? "" : voiceId(env);
+  return createHash("sha256").update(`${voiceProvider(env) === "gemini" ? "v2" : "v3"}|${voice}|${text.replace(/\s+/g, " ").trim()}`).digest("hex").slice(0, 20);
 }
 export const CLIP_FILE = /^([a-f0-9]{20})(-[a-f0-9]{20}){0,23}\.wav$/;
 
 /** Make the clips that are missing (at most `limit`), one at a time. */
 export async function makeClips(clips: ClipStore, texts: string[], opts: { limit?: number; speak?: (t: string) => Promise<Buffer>; env?: Record<string, string | undefined> } = {}) {
-  const speak = opts.speak ?? ((t: string) => synthesize(t));
+  const speak = opts.speak ?? speakWith(opts.env);
   let made = 0;
   const errors: string[] = [];
   for (const t of [...new Set(texts.map((x) => x.trim()).filter(Boolean))]) {

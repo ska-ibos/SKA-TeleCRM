@@ -2,6 +2,8 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  // the free IVR voice (2026-12-04): load these at runtime instead of bundling (the MP3 decoder uses a worker shim)
+  serverExternalPackages: ["msedge-tts", "mpg123-decoder"],
   // NEXT_DIST_DIR lets a check build run (e.g. ".next-check") without touching the .next a running app serves from.
   distDir: process.env.NEXT_DIST_DIR || ".next",
   // Pages merged into tabs on 2026-11-26; old bookmarks and links keep working.

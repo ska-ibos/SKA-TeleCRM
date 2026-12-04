@@ -1,5 +1,14 @@
 # Natural IVR voice (2026-12-02)
 
+> **Voice since 2026-12-04: Microsoft Edge "Neerja" (free).** The office wanted a free voice, so
+> clips are now made by the Microsoft Edge Read Aloud neural voice `en-IN-NeerjaNeural`
+> (`src/lib/voice/edge-tts.ts`, packages `msedge-tts` + `mpg123-decoder`, MP3 -> 8 kHz WAV).
+> No key, no billing. **Caveat:** it is an unofficial service (the one behind Edge's Read Aloud),
+> not offered for business use; Microsoft may block it any day, and then calls fall back to
+> Exotel's voice. Settings: `VOICE_PROVIDER` = `edge` (default) or `gemini`; `EDGE_TTS_VOICE`
+> (default `en-IN-NeerjaNeural`; e.g. `en-IN-PrabhatNeural` for a male voice). Edge clips use
+> `v3` keys, so switching voice remakes them automatically. Gemini (below) stays available.
+
 > **Status 2026-12-04 (later): ON for the whole call.** The office wants a voice other than Exotel's for the entire call. Exotel's Greeting applet can only read text or play a fixed file, so every Greeting in flow 1374245 that read `/api/exotel/flow/prompt` is replaced by a **Gather used as a player** with the URL `/api/exotel/flow/say`: `Flow.say` returns the same words as `prompt`, as audio (one clip per sentence, `splitSentences`), `max_input_digits` 1, `input_timeout` 1, `repeat_menu` 0, and all three Gather exits continue to what followed the Greeting. The warm-up job also prepares those sentences for every person (connecting, not available, transfer) plus hold, voicemail, after hours and goodbye. `EXOTEL_MENU_VIA_GREETING=off` (the menu is a Gather again, so keys work while it plays). **Gemini billing is needed**: the free allowance makes only ~10-15 clips a day and a call needs ~150 different sentences; until they exist those parts fall back to Exotel's voice.
 >
 > **Flow 1374245 as built 2026-12-04:** Switch Case `a79b16` menu/sticky -> Gather `a169ff7` again (Greeting `a8e386d` no longer used). The 11 Greetings that read `/flow/prompt` were replaced by Gather players (dynamic, `/flow/say`, 1 digit, 1 s, no repeat, all exits = what followed the Greeting): aee7100->a1c8ec4 (dial), a5883a7->ac77e02 (voicemail), a23f3a6->a89ac1a, ab83ee0->a7403eb, a1b1ab6->a5764d3, ae8ab52->a6197be, afd6a42->a3decc9, ac2789d->a7758e3, abf7afc->a5c8994, a543435->acb7ec5, a51f3a1->a84dc18. The players hang off Switch Case cases p1-p11 (only so the editor keeps them; TeleCRM never returns those values). To go back: point the references at the old Greetings again (they are still in the flow, unreferenced).
