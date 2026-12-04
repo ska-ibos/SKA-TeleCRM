@@ -1,5 +1,7 @@
 # Natural IVR voice (2026-12-02)
 
+> **Status 2026-12-04: OFF.** After a test call the user chose Exotel's own voice for the whole call (one voice from start to end), so `EXOTEL_NATURAL_VOICE=off` in Vercel. Nothing else changed; set it to `on` and redeploy to use the Gemini voice again (the Greeting-applet messages would still be in Exotel's voice).
+
 Callers used to hear Exotel's robotic text-to-speech. TeleCRM now makes the audio itself with
 **Gemini text-to-speech** (a warm female voice, "Sulafat") and gives Exotel a WAV file to play.
 
