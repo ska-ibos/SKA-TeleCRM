@@ -51,6 +51,7 @@ export function memoryClips(): ClipStore & { map: Map<string, Buffer> } {
 const BUCKET = "tc-voice";
 let sbClips: ClipStore | null = null;
 const known = new Set<string>(); // keys seen in storage by this server instance
+let listedAt = 0;
 /** Supabase Storage clips (service role; the bucket is private, Exotel gets them through our route). */
 export async function storageClips(): Promise<ClipStore> {
   if (sbClips) return sbClips;
@@ -65,10 +66,17 @@ export async function storageClips(): Promise<ClipStore> {
     },
     async has(k) {
       if (known.has(k)) return true;
-      const { data } = await sb.list("", { search: `${k}.wav`, limit: 1 });
-      const hit = !!data?.some((f) => f.name === `${k}.wav`);
-      if (hit) known.add(k);
-      return hit;
+      // one listing of the bucket at most once a minute (2026-12-04: a request per clip added load
+      // to the shared database), then a lookup in memory
+      if (Date.now() - listedAt > 60_000) {
+        listedAt = Date.now();
+        for (let offset = 0; offset < 5000; offset += 1000) {
+          const { data } = await sb.list("", { limit: 1000, offset });
+          for (const f of data ?? []) known.add(f.name.replace(/.wav$/, ""));
+          if (!data || data.length < 1000) break;
+        }
+      }
+      return known.has(k);
     },
     async put(k, w) {
       const { error } = await sb.upload(`${k}.wav`, w, { contentType: "audio/wav", upsert: true });

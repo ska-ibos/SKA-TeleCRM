@@ -25,7 +25,25 @@ export async function getCrmDeskMembers(store: Store): Promise<TeamMember[]> {
   return members.sort((a, b) => Number(b.status === "available") - Number(a.status === "available"));
 }
 
+/**
+ * Settings cache (2026-12-04): every call step read routing_config, and when the shared database
+ * is slow (SKA OS helpdesk load) those reads pushed Exotel steps past their ~5 s limit. Kept 30 s
+ * per server instance, live database only (tests change settings mid-call); Settings -> Save
+ * clears it (forgetRoutingConfig).
+ */
+export const CONFIG_TTL_MS = 30_000;
+let cached: { at: number; cfg: RoutingConfig } | null = null;
+export function forgetRoutingConfig() { cached = null; }
+
 export async function loadRoutingConfig(store: Store): Promise<RoutingConfig> {
+  const live = store.capabilities?.mode === "supabase";
+  if (live && cached && Date.now() - cached.at < CONFIG_TTL_MS) return structuredClone(cached.cfg);
+  const cfg = await readRoutingConfig(store);
+  if (live) cached = { at: Date.now(), cfg: structuredClone(cfg) };
+  return cfg;
+}
+
+async function readRoutingConfig(store: Store): Promise<RoutingConfig> {
   const rows = await store.list<{ key: string; value: unknown }>("routing_config");
   const cfg = structuredClone(DEFAULT_ROUTING_CONFIG) as Record<string, unknown>;
   for (const r of rows) {

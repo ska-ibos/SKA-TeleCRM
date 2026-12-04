@@ -6,6 +6,10 @@ import { assertWebhook } from "@/lib/telephony/webhook";
 import { withProviderEventLog } from "@/lib/services/provider-event.service";
 import * as Flow from "@/lib/telephony/exotel.flow";
 import { speakable } from "@/lib/utils/speech";
+import { after } from "next/server";
+
+/** How long the first step may take before answering "menu" (Exotel waits ~5 s). */
+const START_BUDGET_MS = 4000;
 
 /**
  * Exotel call-flow applet URLs (see docs/exotel-integration.md for the flow to build):
@@ -68,7 +72,20 @@ const handle = api<Ctx>(async (req, routeCtx) => {
     { provider: provider.name, endpoint: `flow/${step}`, payload: p, eventId: null, providerCallId: p.CallSid ?? null },
     async () => {
       switch (step) {
-        case "start": case "input": case "noinput": case "end": case "voicemail": {
+        // the first step must answer within Exotel's ~5 s (2026-12-04: a slow shared database made
+        // it take 5-24 s and Exotel dropped the call): after START_BUDGET_MS say "menu" and finish
+        // setting the call up in the background; the Gather then finds or creates the call
+        case "start": {
+          const work = Flow.start(ctx, p);
+          const r = await Promise.race([work, new Promise<null>((res) => setTimeout(() => res(null), START_BUDGET_MS))]);
+          if (!r) {
+            after(() => work.then(() => undefined, () => undefined));
+            console.warn(`[exotel] flow/start ${p.CallSid ?? "-"} slow database: answered "menu" after ${START_BUDGET_MS} ms`);
+            return { result: text(JSON.stringify({ select: "menu" })) };
+          }
+          return { result: text(JSON.stringify({ select: r.select })) };
+        }
+        case "input": case "noinput": case "end": case "voicemail": {
           const r = await Flow[step](ctx, p);
           return { result: text(JSON.stringify({ select: r.select })) };
         }

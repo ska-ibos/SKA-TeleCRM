@@ -2,7 +2,7 @@ import { api, ok, readJson } from "@/lib/utils/response";
 import { AppError } from "@/lib/data/types";
 import { apiCtx } from "@/lib/api/context";
 import { routingConfigSchema } from "@/lib/validations";
-import { loadRoutingConfig } from "@/lib/routing/department.service";
+import { forgetRoutingConfig, loadRoutingConfig } from "@/lib/routing/department.service";
 import { audit, listAudit } from "@/lib/services/audit.service";
 import { can } from "@/lib/auth/permissions";
 import { getProvider } from "@/lib/telephony/provider.factory";
@@ -50,6 +50,7 @@ export const PUT = api(async (req) => {
       throw e;
     }
   }
+  forgetRoutingConfig(); // calls use the new settings at once (this server; others within 30 s)
   await audit(store, user.memberId, "update", "routing_config", null, cfg);
   return ok({ ...cfg, skipped });
 });
