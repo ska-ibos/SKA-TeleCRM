@@ -51,10 +51,38 @@ export function memoryClips(): ClipStore & { map: Map<string, Buffer> } {
   return { map, get: async (k) => map.get(k) ?? null, has: async (k) => map.has(k), put: async (k, w) => { map.set(k, w); } };
 }
 
+/**
+ * Which clips exist, from one listing of the bucket at most every `everyMs` (2026-12-04: a request
+ * per clip added load to the shared database). Lookups arriving while a listing runs wait for that
+ * same listing: before, the second of two simultaneous calls saw an empty list, thought its clips
+ * were missing and fell back to Exotel's voice. A failed listing is tried again by the next lookup.
+ */
+export function clipIndex(listPage: (offset: number) => Promise<string[]>, everyMs = 60_000) {
+  const known = new Set<string>();
+  let listedAt = 0;
+  let listing: Promise<void> | null = null;
+  return {
+    add: (k: string) => { known.add(k); },
+    async has(k: string): Promise<boolean> {
+      if (known.has(k)) return true;
+      if (!listing || Date.now() - listedAt > everyMs) {
+        listedAt = Date.now();
+        listing = (async () => {
+          for (let offset = 0; offset < 5000; offset += 1000) {
+            const names = await listPage(offset);
+            for (const n of names) known.add(n.replace(/\.wav$/, ""));
+            if (names.length < 1000) break;
+          }
+        })().catch(() => { listedAt = 0; });
+      }
+      await listing;
+      return known.has(k);
+    },
+  };
+}
+
 const BUCKET = "tc-voice";
 let sbClips: ClipStore | null = null;
-const known = new Set<string>(); // keys seen in storage by this server instance
-let listedAt = 0;
 const signed = new Map<string, { url: string; until: number }>();
 /** Recently used clips in memory (2026-12-04), at most ~40 MB, so a slow database doesn't delay the audio. */
 const memo = new Map<string, Buffer>();
@@ -74,6 +102,11 @@ export async function storageClips(): Promise<ClipStore> {
   if (sbClips) return sbClips;
   const { createAdminClient } = await import("../supabase/server");
   const sb = createAdminClient().storage.from(BUCKET);
+  const index = clipIndex(async (offset) => {
+    const { data, error } = await sb.list("", { limit: 1000, offset });
+    if (error) throw new Error(error.message);
+    return (data ?? []).map((f) => f.name);
+  });
   sbClips = {
     // signed link (2026-12-04): Exotel fetches the ready-made prompt file straight from the
     // Supabase Storage CDN, with no TeleCRM function (cold start, slow database) in between.
@@ -92,29 +125,16 @@ export async function storageClips(): Promise<ClipStore> {
       if (hit) return hit;
       const { data, error } = await sb.download(`${k}.wav`);
       if (error || !data) return null;
-      known.add(k);
+      index.add(k);
       const wav = Buffer.from(await data.arrayBuffer());
       remember(k, wav);
       return wav;
     },
-    async has(k) {
-      if (known.has(k)) return true;
-      // one listing of the bucket at most once a minute (2026-12-04: a request per clip added load
-      // to the shared database), then a lookup in memory
-      if (Date.now() - listedAt > 60_000) {
-        listedAt = Date.now();
-        for (let offset = 0; offset < 5000; offset += 1000) {
-          const { data } = await sb.list("", { limit: 1000, offset });
-          for (const f of data ?? []) known.add(f.name.replace(/.wav$/, ""));
-          if (!data || data.length < 1000) break;
-        }
-      }
-      return known.has(k);
-    },
+    has: (k) => index.has(k),
     async put(k, w) {
       const { error } = await sb.upload(`${k}.wav`, w, { contentType: "audio/wav", upsert: true });
       if (error) throw new Error(`Saving the voice clip failed: ${error.message}`);
-      known.add(k);
+      index.add(k);
       remember(k, w);
     },
   };
@@ -208,7 +228,10 @@ export async function voiceUrl(parts: string[], opts: { clips?: ClipStore; budge
   try {
     const clips = opts.clips ?? await storageClips();
     const keys = texts.map((t) => clipKey(t, env));
-    const missing = (await Promise.all(keys.map(async (k, i) => ((await clips.has(k)) ? null : texts[i])))).filter((t): t is string => !!t);
+    // "missing" is double-checked by fetching the clip itself (2026-12-04): a failed listing must
+    // not send a caller to Exotel's voice when the clip is actually there
+    const present = async (k: string) => (await clips.has(k)) || !!(await withTimeout(clips.get(k), 1000).catch(() => null));
+    const missing = (await Promise.all(keys.map(async (k, i) => ((await present(k)) ? null : texts[i])))).filter((t): t is string => !!t);
     if (missing.length) {
       const work = makeClips(clips, missing, { speak: opts.speak, env });
       finishLater(work); // finished even after Exotel got its answer

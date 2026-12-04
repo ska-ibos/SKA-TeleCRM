@@ -170,3 +170,24 @@ describe("ready-made prompt files served straight from storage (2026-12-04)", ()
     expect(url).toMatch(/^https:\/\/telecrm\.example\.com\/api\/exotel\/voice\/[a-f0-9]{20}-[a-f0-9]{20}\.wav$/);
   });
 });
+
+describe("clip index: two calls at the same moment (2026-12-04)", () => {
+  it("a lookup arriving while the bucket is being listed waits for that listing (no false 'missing')", async () => {
+    const { clipIndex } = await import("@/lib/voice/voice.service");
+    let lists = 0;
+    const index = clipIndex(async () => { lists++; await new Promise((r) => setTimeout(r, 300)); return ["aaa.wav", "bbb.wav"]; });
+    const [first, second] = await Promise.all([index.has("aaa"), index.has("bbb")]); // two calls together
+    expect(first).toBe(true);
+    expect(second).toBe(true); // before the fix: false -> Exotel's voice for the second caller
+    expect(lists).toBe(1); // one listing for both
+    expect(await index.has("ccc")).toBe(false);
+    expect(lists).toBe(1); // not listed again within the minute
+  });
+  it("a failed listing is tried again by the next lookup", async () => {
+    const { clipIndex } = await import("@/lib/voice/voice.service");
+    let n = 0;
+    const index = clipIndex(async () => { n++; if (n === 1) throw new Error("slow database"); return ["aaa.wav"]; });
+    expect(await index.has("aaa")).toBe(false);
+    expect(await index.has("aaa")).toBe(true);
+  });
+});
