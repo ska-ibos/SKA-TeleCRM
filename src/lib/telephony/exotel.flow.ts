@@ -7,6 +7,7 @@ import * as Engine from "../routing/routing.engine";
 import { holdToneUrl } from "./hold-tone";
 import { speakable } from "../utils/speech";
 import { voiceUrl } from "../voice/voice.service";
+import { beepUrl, menuViaGreeting } from "./beep";
 import type { EngineCtx } from "../routing/routing.engine";
 
 /**
@@ -173,6 +174,14 @@ export interface GatherResponse {
 export async function gather(ctx: EngineCtx, p: ExotelParams, opts: { voice?: (parts: string[]) => Promise<string | null> } = {}): Promise<GatherResponse> {
   const g = await gatherParts(ctx, p);
   const say = (parts: string[]) => speakable(parts.map((s) => s?.trim()).filter(Boolean).join(" "));
+  // menu as a message (2026-12-04): the Greeting before this Gather already said it; just beep and listen
+  if (menuViaGreeting()) {
+    const beep = { audio_url: beepUrl()! };
+    return {
+      gather_prompt: beep, max_input_digits: g.oneKey ? 1 : GATHER.maxDigits, finish_on_key: g.oneKey ? "" : "#",
+      input_timeout: 8, repeat_menu: GATHER.repeatMenu, repeat_gather_prompt: beep,
+    };
+  }
   const res: GatherResponse = {
     gather_prompt: { text: say(g.parts) },
     max_input_digits: g.oneKey ? 1 : GATHER.maxDigits, finish_on_key: g.oneKey ? "" : "#", input_timeout: g.oneKey ? 6 : GATHER.inputTimeoutSec,
@@ -248,6 +257,11 @@ export async function prompt(ctx: EngineCtx, p: ExotelParams): Promise<string> {
   if (!call) return "Please hold while we connect your call.";
   if (Engine.isClientFirstLeg(call)) return legPrompt(ctx, call);
   const step = await Engine.currentStep(ctx, call.id);
+  // menu as a message (2026-12-04): this Greeting speaks the welcome / menu / offer, the Gather after it only beeps
+  if ((step.state === "greeting" || step.state === "sticky_offer") && menuViaGreeting()) {
+    const g = await gatherParts(ctx, p);
+    return g.parts.map((s) => s?.trim()).filter(Boolean).join(" ");
+  }
   if (step.state === "dialing") return step.prompt || "Please hold while we connect your call.";
   if (step.state === "voicemail") return step.prompt || "Please leave a message after the tone and we will call you back.";
   // after the conversation (the Greeting behind the "end" Passthru), when no transfer is waiting

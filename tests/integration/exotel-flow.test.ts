@@ -321,6 +321,44 @@ describe("language choice: Hindi as the main language (Settings -> Main language
   });
 });
 
+describe("menu as a message (2026-12-04)", () => {
+  const ENV = ["EXOTEL_MENU_VIA_GREETING", "APP_BASE_URL"] as const;
+  const saved = Object.fromEntries(ENV.map((k) => [k, process.env[k]]));
+  const on = () => { process.env.EXOTEL_MENU_VIA_GREETING = "on"; process.env.APP_BASE_URL = "https://telecrm.example.com"; };
+  const restore = () => { for (const k of ENV) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; } };
+
+  it("the Greeting speaks the welcome and menu; the Gather only beeps and collects the key", async () => {
+    on();
+    try {
+      const t = await setupLive();
+      const s = t.sid();
+      await Flow.start(t.ctx(MON_11AM), t.q(s));
+      const said = await Flow.prompt(t.ctx(MON_11AM), t.q(s));
+      expect(said).toMatch(/^Namaste Tapovan Impex ji! Yeh call record ki ja rahi hai. For English, press 0. Single Key Advisory mein aapka swagat hai/);
+      const g = await Flow.gather(t.ctx(MON_11AM), t.q(s));
+      expect(g.gather_prompt).toEqual({ audio_url: "https://telecrm.example.com/api/exotel/beep.wav" });
+      expect(g.repeat_gather_prompt).toEqual(g.gather_prompt);
+      expect(g).toMatchObject({ max_input_digits: 7, finish_on_key: "#", input_timeout: 8 });
+      // a wrong key: the Greeting says the re-prompt and menu, without the welcome
+      await Flow.input(t.ctx(MON_11AM), t.q(s, { digits: "99" }));
+      expect(await Flow.prompt(t.ctx(MON_11AM), t.q(s))).toMatch(/^Maaf kijiye/);
+      // keys still route as before
+      expect((await Flow.input(t.ctx(MON_11AM), t.q(s, { digits: "1" }))).select).toBe("dial");
+      expect(await Flow.prompt(t.ctx(MON_11AM), t.q(s))).not.toMatch(/swagat/); // now the connecting message
+    } finally { restore(); }
+  });
+
+  it("is off without the switch or without an https address", async () => {
+    const { menuViaGreeting, beepWav } = await import("@/lib/telephony/beep");
+    expect(menuViaGreeting({ EXOTEL_MENU_VIA_GREETING: "on", APP_BASE_URL: "https://x.example.com" })).toBe(true);
+    expect(menuViaGreeting({ EXOTEL_MENU_VIA_GREETING: "on" })).toBe(false);
+    expect(menuViaGreeting({ APP_BASE_URL: "https://x.example.com" })).toBe(false);
+    const b = beepWav();
+    expect(b.toString("ascii", 0, 4)).toBe("RIFF");
+    expect(b.readUInt32LE(24)).toBe(8000);
+  });
+});
+
 describe("natural voice in the Gather (2026-12-02)", () => {
   it("plays the WAV when every sentence is ready, else Exotel reads the text", async () => {
     const t = await setupLive();
