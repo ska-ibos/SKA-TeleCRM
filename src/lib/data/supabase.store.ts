@@ -67,6 +67,19 @@ function mapError(e: PgError): never {
   throw new AppError(500, "db_error", e.message);
 }
 
+/**
+ * Reference tables read on almost every call step (2026-12-04): the shared Supabase API queues
+ * TeleCRM's requests behind SKA OS's helpdesk traffic (a 16-row read took up to 30 s), and Exotel
+ * hangs up after ~5 s. These rarely change, so each server keeps them REF_TTL_MS; a write to the
+ * table through this server clears them at once (others catch up within REF_TTL_MS).
+ */
+export const REF_TABLES = new Set<TableName>(["team_members", "departments", "department_members"]);
+export const REF_TTL_MS = 20_000;
+const refCache = new Map<string, { at: number; rows: unknown[] }>();
+export function forgetRefCache(table?: TableName) {
+  for (const k of [...refCache.keys()]) if (!table || k.startsWith(`${table}|`)) refCache.delete(k);
+}
+
 export class SupabaseStore implements Store {
   readonly capabilities: StoreCapabilities = { mode: "supabase", clientsReadOnly: true, bulkDeleteAllowed: false };
   private db = createAdminClient();
@@ -85,6 +98,18 @@ export class SupabaseStore implements Store {
   }
 
   async list<T>(table: TableName, q: Query = {}): Promise<T[]> {
+    if (REF_TABLES.has(table)) {
+      const key = `${table}|${JSON.stringify(q)}`;
+      const hit = refCache.get(key);
+      if (hit && Date.now() - hit.at < REF_TTL_MS) return structuredClone(hit.rows) as T[];
+      const rows = await this.listFresh<T>(table, q);
+      refCache.set(key, { at: Date.now(), rows: structuredClone(rows) });
+      return rows;
+    }
+    return this.listFresh<T>(table, q);
+  }
+
+  private async listFresh<T>(table: TableName, q: Query = {}): Promise<T[]> {
     const tenant = await getTenantId();
     const build = () => {
       let b = this.db.from(MAP[table].read).select("*").eq("tenant_id", tenant);
@@ -116,6 +141,14 @@ export class SupabaseStore implements Store {
   }
 
   async get<T>(table: TableName, id: string): Promise<T | null> {
+    if (REF_TABLES.has(table)) {
+      // from the cached whole table when it is fresh (team members are looked up by id on every step)
+      const all = refCache.get(`${table}|{}`);
+      if (all && Date.now() - all.at < REF_TTL_MS) {
+        const row = (all.rows as Record<string, unknown>[]).find((r) => r[this.pk(table)] === id);
+        if (row) return structuredClone(row) as T;
+      }
+    }
     const tenant = await getTenantId();
     const { data, error } = await this.db.from(MAP[table].read).select("*")
       .eq("tenant_id", tenant).eq(this.pk(table), id).maybeSingle();
@@ -126,6 +159,7 @@ export class SupabaseStore implements Store {
   async insert<T>(table: TableName, row: Record<string, unknown>): Promise<T> {
     const tenant = await getTenantId();
     const { data, error } = await this.db.from(this.writable(table)).insert({ ...row, tenant_id: tenant }).select().single();
+    if (REF_TABLES.has(table)) forgetRefCache(table);
     if (error) mapError(error);
     return this.shape<T>(table, data);
   }
@@ -136,6 +170,7 @@ export class SupabaseStore implements Store {
     let b = this.db.from(this.writable(table)).update(safe).eq("tenant_id", tenant).eq(this.pk(table), id);
     for (const [k, v] of Object.entries(opts.expect ?? {})) b = v === null ? b.is(k, null) : b.eq(k, v);
     const { data, error } = await b.select().maybeSingle();
+    if (REF_TABLES.has(table)) forgetRefCache(table);
     if (error) mapError(error);
     if (!data) {
       if (opts.expect && (await this.get(table, id))) throw staleWrite(table.replace(/_/g, " "));
@@ -147,6 +182,7 @@ export class SupabaseStore implements Store {
   async remove(table: TableName, id: string): Promise<void> {
     const tenant = await getTenantId();
     const { error } = await this.db.from(this.writable(table)).delete().eq("tenant_id", tenant).eq(this.pk(table), id);
+    if (REF_TABLES.has(table)) forgetRefCache(table);
     if (error) mapError(error);
   }
 

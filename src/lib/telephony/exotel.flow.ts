@@ -1,8 +1,8 @@
 import type { Call, CallSession, CallTransfer, Client, DialResult, RouteStep, TeamMember } from "@/types";
 import { AppError, isConflict } from "../data/types";
 import { normalizePhone } from "../utils/phone";
-import { loadRoutingConfig, peekRoutingConfig } from "../routing/department.service";
-import { callLanguage, promptsFor, type HoldQueue } from "../constants";
+import { getCrmDeskMembers, loadRoutingConfig, peekRoutingConfig } from "../routing/department.service";
+import { callLanguage, mainLanguage, promptsFor, type HoldQueue } from "../constants";
 import * as Engine from "../routing/routing.engine";
 import { holdToneUrl } from "./hold-tone";
 import { speakable } from "../utils/speech";
@@ -246,6 +246,30 @@ export function fallbackGather(): GatherResponse {
   const cfg = peekRoutingConfig();
   const text = speakable(Engine.menuPrompt(cfg.prompts, undefined));
   return { gather_prompt: { text }, max_input_digits: GATHER.maxDigits, finish_on_key: "#", input_timeout: GATHER.inputTimeoutSec, repeat_menu: GATHER.repeatMenu, repeat_gather_prompt: { text } };
+}
+
+/** What a message step answers when the database is too slow (2026-12-04): keep the caller on. */
+export function fallbackSay(): GatherResponse {
+  const lang = mainLanguage(peekRoutingConfig().prompts);
+  const said = { text: lang === "hi" ? "कृपया लाइन पर बने रहिए।" : "Please stay on the line." };
+  return { gather_prompt: said, max_input_digits: 1, finish_on_key: "", input_timeout: 1, repeat_menu: 0, repeat_gather_prompt: said };
+}
+
+/**
+ * What the connect step answers when the database is too slow (2026-12-04): the first available
+ * CRM desk member with a mobile, from the team list this server keeps (at most 1.5 s), so the
+ * caller reaches a person instead of being dropped. No one found: no number (Exotel's
+ * "nobody answers" branch, voicemail).
+ */
+export async function fallbackConnect(ctx: EngineCtx): Promise<ConnectResponse> {
+  const cfg = peekRoutingConfig();
+  let numbers: string[] = [];
+  try {
+    const desk = await Promise.race([getCrmDeskMembers(ctx.store), new Promise<TeamMember[]>((res) => setTimeout(() => res([]), 1500))]);
+    const first = desk.find((m) => m.is_active && m.status === "available" && m.phone);
+    if (first?.phone) numbers = [first.phone];
+  } catch { /* nobody: voicemail branch */ }
+  return { fetch_after_attempt: false, destination: { numbers }, record: true, recording_channels: "dual", max_ringing_duration: 30, max_conversation_duration: 3600, music_on_hold: musicOnHold(cfg.hold_queue) };
 }
 
 /** Passthru after each Gather: apply the keypress (menu key / extension / sticky choice). */

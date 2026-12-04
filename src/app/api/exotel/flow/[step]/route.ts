@@ -12,6 +12,13 @@ import { after } from "next/server";
 const START_BUDGET_MS = 4000;
 /** The same for the menu (Gather). */
 const STEP_BUDGET_MS = 4000;
+/** The step's result, or null after STEP_BUDGET_MS (the work then finishes in the background). */
+function inTime<T>(work: Promise<T>): Promise<T | null> {
+  return Promise.race([work, new Promise<null>((res) => setTimeout(() => res(null), STEP_BUDGET_MS))]).then((r) => {
+    if (r === null) after(() => work.then(() => undefined, () => undefined));
+    return r;
+  });
+}
 
 /**
  * Exotel call-flow applet URLs (see docs/exotel-integration.md for the flow to build):
@@ -87,7 +94,20 @@ const handle = api<Ctx>(async (req, routeCtx) => {
           }
           return { result: text(JSON.stringify({ select: r.select })) };
         }
-        case "input": case "noinput": case "end": case "voicemail": {
+        // a key press / no key: after STEP_BUDGET_MS go on to connecting (the engine finishes in the
+        // background and the connect step reads its result); "menu" if nothing was pressed and
+        // the step was the key press itself
+        case "input": case "noinput": {
+          const work = Flow[step](ctx, p);
+          const r = await inTime(work);
+          if (!r) {
+            const select = step === "input" && !Flow.cleanDigits(p.digits) ? "menu" : "dial";
+            console.warn(`[exotel] flow/${step} ${p.CallSid ?? "-"} slow database: answered "${select}" after ${STEP_BUDGET_MS} ms`);
+            return { result: text(JSON.stringify({ select })) };
+          }
+          return { result: text(JSON.stringify({ select: r.select })) };
+        }
+        case "end": case "voicemail": {
           const r = await Flow[step](ctx, p);
           return { result: text(JSON.stringify({ select: r.select })) };
         }
@@ -103,8 +123,19 @@ const handle = api<Ctx>(async (req, routeCtx) => {
           return { result: json(r) };
         }
         // the Greeting's words in the natural voice, played by a Gather (2026-12-04)
-        case "say": return { result: json(await Flow.say(ctx, p)) };
-        case "connect": return { result: json(await Flow.connect(ctx, p)) };
+        case "say": {
+          const r = await inTime(Flow.say(ctx, p));
+          if (!r) console.warn(`[exotel] flow/say ${p.CallSid ?? "-"} slow database: "please stay on the line" after ${STEP_BUDGET_MS} ms`);
+          return { result: json(r ?? Flow.fallbackSay()) };
+        }
+        // connecting: after STEP_BUDGET_MS ring the first available CRM desk member (from the team
+        // list this server already has), rather than let Exotel drop the call
+        case "connect": {
+          const r = await inTime(Flow.connect(ctx, p));
+          if (r) return { result: json(r) };
+          console.warn(`[exotel] flow/connect ${p.CallSid ?? "-"} slow database: ringing the CRM desk after ${STEP_BUDGET_MS} ms`);
+          return { result: json(await Flow.fallbackConnect(ctx)) };
+        }
         case "prompt": return { result: text(speakable(await Flow.prompt(ctx, p))) };
         // 200 = ring the next person; anything else = done (the Passthru's other exit hangs up)
         case "redial": {
@@ -112,7 +143,7 @@ const handle = api<Ctx>(async (req, routeCtx) => {
           return { result: r.dial ? text(JSON.stringify({ select: "dial" })) : text(JSON.stringify({ select: "ended" }), 409) };
         }
       }
-    }).finally(() => {
+    }, { background: (work) => after(() => work.then(() => undefined, () => undefined)) }).finally(() => {
       const ms = Date.now() - started;
       (ms > 3000 ? console.warn : console.info)(`[exotel] flow/${step} ${p.CallSid ?? "-"} ${ms} ms`);
     });

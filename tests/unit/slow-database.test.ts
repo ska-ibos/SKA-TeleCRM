@@ -74,3 +74,34 @@ describe("menu answered without the database (fallbackGather)", () => {
     expect(g).toMatchObject({ max_input_digits: 7, finish_on_key: "#" });
   });
 });
+
+describe("safe answers for every live step (2026-12-04)", () => {
+  it("message step: keeps the caller on the line", async () => {
+    const Flow = await import("@/lib/telephony/exotel.flow");
+    forgetRoutingConfig();
+    expect(Flow.fallbackSay()).toMatchObject({ gather_prompt: { text: "Please stay on the line." }, max_input_digits: 1, repeat_menu: 0 });
+  });
+  it("connect step: rings the first available CRM desk member with a mobile", async () => {
+    const Flow = await import("@/lib/telephony/exotel.flow");
+    const { setup } = await import("../helpers");
+    const t = await setup();
+    await t.store.update("team_members", t.member("Jinofer").id, { phone: "+919811100001" });
+    const c = await Flow.fallbackConnect(t.ctx(new Date()));
+    expect(c.destination.numbers).toEqual(["+919811100001"]);
+    expect(c.music_on_hold).toBeDefined();
+  });
+  it("the event log no longer delays the answer: it is written alongside and finished afterwards", async () => {
+    const { withProviderEventLog } = await import("@/lib/services/provider-event.service");
+    const store = new MemoryStore();
+    const insert = store.insert.bind(store);
+    store.insert = (async (table: string, row: Record<string, unknown>) => { await new Promise((r) => setTimeout(r, 3000)); return insert(table as never, row); }) as typeof store.insert;
+    const later: Promise<unknown>[] = [];
+    const started = Date.now();
+    const r = await withProviderEventLog(store, { provider: "exotel", endpoint: "flow/start", payload: {} }, async () => ({ result: "ok" }), { background: (w) => later.push(w) });
+    expect(r).toBe("ok");
+    expect(Date.now() - started).toBeLessThan(500); // not 3 s
+    await Promise.all(later);
+    const [ev] = await store.list<{ outcome: string }>("provider_events");
+    expect(ev.outcome).toBe("processed");
+  }, 10_000);
+});
