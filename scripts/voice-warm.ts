@@ -4,8 +4,8 @@
  * npx tsx --env-file=.env scripts/voice-warm.ts
  */
 import { getStore } from "../src/lib/data/store";
-import { voiceTexts } from "../src/lib/voice/voice-warm";
-import { makeClips, storageClips, voiceId } from "../src/lib/voice/voice.service";
+import { voicePrompts, voiceTexts } from "../src/lib/voice/voice-warm";
+import { makeClips, prejoin, storageClips, voiceId } from "../src/lib/voice/voice.service";
 
 async function main() {
   const store = await getStore();
@@ -20,5 +20,6 @@ async function main() {
     if (!r.made) break;
   }
   console.log(`done, made ${total}`);
+  console.log(`joined ${await prejoin(clips, await voicePrompts(store), { limit: 500 })} whole prompts`);
 }
 main().then(() => process.exit(0), (e) => { console.error(e.message); process.exit(1); });

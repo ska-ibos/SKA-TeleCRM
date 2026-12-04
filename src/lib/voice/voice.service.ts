@@ -40,8 +40,11 @@ const baseUrl = (env: Record<string, string | undefined> = process.env) => {
   return b && /^https:\/\/[^\s/]+/.test(b) ? b : null;
 };
 
-/** Where clips live. */
-export interface ClipStore { get(key: string): Promise<Buffer | null>; has(key: string): Promise<boolean>; put(key: string, wav: Buffer): Promise<void> }
+/**
+ * Where clips live. `directUrl`: a signed link Exotel can fetch a stored file with, straight from
+ * the Supabase Storage CDN (the bucket stays private).
+ */
+export interface ClipStore { get(key: string): Promise<Buffer | null>; has(key: string): Promise<boolean>; put(key: string, wav: Buffer): Promise<void>; directUrl?(name: string): Promise<string | null> }
 
 export function memoryClips(): ClipStore & { map: Map<string, Buffer> } {
   const map = new Map<string, Buffer>();
@@ -52,6 +55,7 @@ const BUCKET = "tc-voice";
 let sbClips: ClipStore | null = null;
 const known = new Set<string>(); // keys seen in storage by this server instance
 let listedAt = 0;
+const signed = new Map<string, { url: string; until: number }>();
 /** Recently used clips in memory (2026-12-04), at most ~40 MB, so a slow database doesn't delay the audio. */
 const memo = new Map<string, Buffer>();
 let memoBytes = 0;
@@ -71,6 +75,18 @@ export async function storageClips(): Promise<ClipStore> {
   const { createAdminClient } = await import("../supabase/server");
   const sb = createAdminClient().storage.from(BUCKET);
   sbClips = {
+    // signed link (2026-12-04): Exotel fetches the ready-made prompt file straight from the
+    // Supabase Storage CDN, with no TeleCRM function (cold start, slow database) in between.
+    // The bucket stays private; links last 7 days and are reused for 6 (one request per file).
+    async directUrl(name) {
+      const hit = signed.get(name);
+      if (hit && hit.until > Date.now()) return hit.url;
+      const { data, error } = await sb.createSignedUrl(`${name}.wav`, 7 * 86_400);
+      if (error || !data?.signedUrl) return null;
+      if (signed.size > 2000) signed.clear();
+      signed.set(name, { url: data.signedUrl, until: Date.now() + 6 * 86_400_000 });
+      return data.signedUrl;
+    },
     async get(k) {
       const hit = memo.get(k);
       if (hit) return hit;
@@ -112,6 +128,26 @@ export function clipKey(text: string, env: Record<string, string | undefined> = 
   return createHash("sha256").update(`${voiceProvider(env) === "gemini" ? "v2" : "v3"}|${voice}|${text.replace(/\s+/g, " ").trim()}`).digest("hex").slice(0, 20);
 }
 export const CLIP_FILE = /^([a-f0-9]{20})(-[a-f0-9]{20}){0,23}\.wav$/;
+
+/**
+ * Join and store the files of whole prompts (2026-12-04), e.g. "re-prompt + menu", so the first
+ * call that needs one already gets a ready-made file. Only prompts whose sentences all have clips.
+ */
+export async function prejoin(clips: ClipStore, prompts: string[][], opts: { limit?: number; env?: Record<string, string | undefined> } = {}) {
+  let joined = 0;
+  for (const parts of prompts) {
+    if (joined >= (opts.limit ?? 20)) break;
+    const keys = parts.map((p) => p.trim()).filter(Boolean).map((t) => clipKey(t, opts.env));
+    if (keys.length < 2) continue;
+    const name = keys.join("-");
+    if (await clips.has(name)) continue;
+    const bufs = await Promise.all(keys.map((k) => clips.get(k)));
+    if (bufs.some((b) => !b)) continue;
+    await clips.put(name, joinWav(bufs as Buffer[]));
+    joined++;
+  }
+  return joined;
+}
 
 /** Make the clips that are missing (at most `limit`), one at a time. */
 export async function makeClips(clips: ClipStore, texts: string[], opts: { limit?: number; speak?: (t: string) => Promise<Buffer>; env?: Record<string, string | undefined> } = {}) {
@@ -179,12 +215,28 @@ export async function voiceUrl(parts: string[], opts: { clips?: ClipStore; budge
       const done = await Promise.race([work.then((r) => r.made === missing.length), new Promise<false>((res) => setTimeout(() => res(false), opts.budgetMs ?? 2500))]);
       if (!done) return null; // keeps going in the background; the next call gets the clips
     }
-    return `${baseUrl(env)}/api/exotel/voice/${keys.join("-")}.wav`;
+    const name = keys.join("-");
+    const viaRoute = `${baseUrl(env)}/api/exotel/voice/${name}.wav`;
+    if (!clips.directUrl) return viaRoute;
+    // a signed link to the stored file, or (slow storage) the route that serves it itself
+    const link = () => withTimeout(clips.directUrl!(name), 1200).then((u) => u ?? viaRoute, () => viaRoute);
+    // one sentence: its clip is the file. Several: the joined file, made once and stored (2026-12-04)
+    if (keys.length === 1 || await clips.has(name)) return link();
+    const join = (async () => {
+      const bufs = await Promise.all(keys.map((k) => clips.get(k)));
+      if (bufs.some((b) => !b)) throw new Error("a clip is missing");
+      await clips.put(name, joinWav(bufs as Buffer[]));
+    })();
+    finishLater(join);
+    const joined = await Promise.race([join.then(() => true, () => false), new Promise<false>((res) => setTimeout(() => res(false), 1500))]);
+    return joined ? link() : viaRoute; // the route joins on the fly meanwhile
   } catch (e) {
     console.warn("[voice] falling back to Exotel's voice:", (e as Error).message);
     return null;
   }
 }
+const withTimeout = <T>(p: Promise<T>, ms: number) =>
+  Promise.race([p, new Promise<never>((_, rej) => setTimeout(() => rej(new Error("timeout")), ms))]);
 
 /** The WAV for a /api/exotel/voice/<keys>.wav request, or null when a clip is missing. */
 export async function voiceFile(file: string, clips?: ClipStore): Promise<Buffer | null> {

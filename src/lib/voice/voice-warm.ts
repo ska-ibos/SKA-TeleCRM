@@ -6,7 +6,7 @@ import { connectingPrompt, connectingTo, languageOffered, lastContactPrompt, men
 import { fillOfficeHours } from "../utils/office-hours-text";
 import { goodbyeText, splitSentences } from "../telephony/exotel.flow";
 import { speakable } from "../utils/speech";
-import { makeClips, storageClips, voiceMode, type ClipStore } from "./voice.service";
+import { makeClips, prejoin, storageClips, voiceMode, type ClipStore } from "./voice.service";
 
 /**
  * The sentences callers hear most, so their clips are ready before a call needs them
@@ -51,10 +51,36 @@ export async function voiceTexts(store: Store): Promise<string[]> {
   return [...new Set([...out.map((t) => speakable(t?.trim() ?? "")), ...sentences].filter(Boolean))];
 }
 
+/**
+ * The menu prompts that are several sentences long, as the Gather asks for them (2026-12-04):
+ * menu after the offer, menu after 0, re-prompt + menu, and for unknown callers the recording
+ * notice + menu / + each person's offer. Prepared as whole files (prejoin).
+ */
+export async function voicePrompts(store: Store): Promise<string[][]> {
+  const cfg = await loadRoutingConfig(store);
+  const main = mainLanguage(cfg.prompts);
+  const langs: CallLanguage[] = languageOffered(cfg.prompts) ? [main, otherLanguage(main)] : [main];
+  const team = (await store.list<TeamMember>("team_members", { eq: { is_active: true } })).filter((m) => m.phone);
+  const out: string[][] = [];
+  for (const lang of langs) {
+    const chosen = lang === main ? undefined : lang;
+    const P = promptsFor(cfg.prompts, callLanguage(cfg.prompts, lang));
+    const menu = menuPrompt(cfg.prompts, chosen);
+    out.push([P.reprompt, menu]);
+    if (!chosen) {
+      out.push([P.recording_notice, menu]);
+      if (P.last_contact?.trim()) for (const m of team) out.push([P.recording_notice, lastContactPrompt(cfg.prompts, undefined, m.full_name)]);
+    }
+  }
+  return out.map((parts) => parts.map((t) => speakable(t?.trim() ?? "")).filter(Boolean));
+}
+
 /** One warm-up run (background job): makes up to `limit` missing clips. */
 export async function warmVoice(store: Store, opts: { limit?: number; clips?: ClipStore; speak?: (t: string) => Promise<Buffer> } = {}) {
   if (!opts.clips && voiceMode() === "off") return { skipped: "natural voice is off" };
   const texts = await voiceTexts(store);
-  const r = await makeClips(opts.clips ?? await storageClips(), texts, { limit: opts.limit ?? 40, speak: opts.speak });
-  return { texts: texts.length, ...r };
+  const clips = opts.clips ?? await storageClips();
+  const r = await makeClips(clips, texts, { limit: opts.limit ?? 40, speak: opts.speak });
+  const joined = await prejoin(clips, await voicePrompts(store)).catch(() => 0);
+  return { texts: texts.length, ...r, ...(joined ? { joined } : {}) };
 }

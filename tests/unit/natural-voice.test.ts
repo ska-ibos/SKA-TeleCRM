@@ -145,3 +145,28 @@ describe("natural voice for the IVR", () => {
     expect(r.errors).toHaveLength(1);
   });
 });
+
+describe("ready-made prompt files served straight from storage (2026-12-04)", () => {
+  const withPublic = () => { const c = memoryClips(); return Object.assign(c, { directUrl: async (n: string) => `https://cdn.example.com/tc-voice/${n}.wav?token=signed` }); };
+  it("one sentence: its own stored file; several: one joined file, made once and stored", async () => {
+    const clips = withPublic();
+    const speak = async () => clip();
+    const one = await voiceUrl(["Welcome."], { env: ENV, clips, speak });
+    expect(one).toBe(`https://cdn.example.com/tc-voice/${clipKey("Welcome.", ENV)}.wav?token=signed`);
+    const two = await voiceUrl(["Welcome.", "Press 1."], { env: ENV, clips, speak });
+    const name = `${clipKey("Welcome.", ENV)}-${clipKey("Press 1.", ENV)}`;
+    expect(two).toBe(`https://cdn.example.com/tc-voice/${name}.wav?token=signed`);
+    expect(pcmOf(clips.map.get(name)!).length).toBe(pcmOf(clip()).length * 2 + 2000 * 2); // joined with the pause
+    const before = clips.map.size;
+    await voiceUrl(["Welcome.", "Press 1."], { env: ENV, clips, speak });
+    expect(clips.map.size).toBe(before); // not made again
+  });
+  it("if storing the joined file is slow, this call gets the route (which joins on the fly)", async () => {
+    const clips = withPublic();
+    await makeClips(clips, ["A.", "B."], { env: ENV, speak: async () => clip() });
+    const put = clips.put.bind(clips);
+    clips.put = async (k, w) => { await new Promise((r) => setTimeout(r, 2500)); return put(k, w); };
+    const url = await voiceUrl(["A.", "B."], { env: ENV, clips });
+    expect(url).toMatch(/^https:\/\/telecrm\.example\.com\/api\/exotel\/voice\/[a-f0-9]{20}-[a-f0-9]{20}\.wav$/);
+  });
+});

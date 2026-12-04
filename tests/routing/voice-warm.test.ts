@@ -33,6 +33,25 @@ describe("natural voice warm-up (2026-12-02)", () => {
     const clips = memoryClips();
     const r = await warmVoice(t.store, { clips, limit: 3, speak: async () => pcmToWav(Buffer.alloc(480), 24000) });
     expect(r).toMatchObject({ made: 3 });
-    expect(clips.map.size).toBe(3);
+    expect([...clips.map.keys()].filter((k) => !k.includes("-"))).toHaveLength(3); // 3 sentence clips (joined prompt files come extra)
+  });
+});
+
+describe("whole prompts prepared as files (2026-12-04)", () => {
+  it("re-prompt + menu and notice + menu are joined once their sentences exist", async () => {
+    const { voicePrompts } = await import("@/lib/voice/voice-warm");
+    const { prejoin, clipKey } = await import("@/lib/voice/voice.service");
+    const t = await setup();
+    const prompts = await voicePrompts(t.store);
+    expect(prompts.some((p) => p.length === 2 && /sahi input nahi mila/.test(p[0]))).toBe(true); // re-prompt + menu (Hindi main in tests)
+    const clips = memoryClips();
+    const speak = async () => pcmToWav(Buffer.alloc(480), 24000);
+    expect(await prejoin(clips, prompts)).toBe(0); // no sentence clips yet: nothing joined
+    const { makeClips } = await import("@/lib/voice/voice.service");
+    await makeClips(clips, prompts.flat(), { speak });
+    const joined = await prejoin(clips, prompts, { limit: 500 });
+    expect(joined).toBeGreaterThan(0);
+    expect(clips.map.has(prompts[0].map((x) => clipKey(x)).join("-"))).toBe(true);
+    expect(await prejoin(clips, prompts, { limit: 500 })).toBe(0); // not made twice
   });
 });
