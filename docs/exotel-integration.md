@@ -137,6 +137,8 @@ Notes:
 
 **Menu as a message (2026-12-04).** Exotel reads the Gather's text in a different voice from the Greeting applet's, and the office prefers the Greeting voice. With `EXOTEL_MENU_VIA_GREETING=on` the Switchcase's **menu** and **sticky** exits go to a **Greeting** applet (dynamic URL `<APP>/api/exotel/flow/prompt?token=<T>`) placed **before** the Gather: `prompt` then returns the welcome, recording notice and menu (or the re-prompt + menu, the "you last spoke with …" offer, the sticky offer), and the Gather only plays a short beep (`/api/exotel/beep.wav`) and waits 8 s for the key (repeated once). The whole call is then in one voice. Catch: callers can't press a key while the menu is spoken; they press after the beep. Turning the switch off brings the old behaviour back (the extra Greeting then just says "Please hold."). Code: `src/lib/telephony/beep.ts`, `Flow.prompt` / `Flow.gather`.
 
+**Built in flow 1374245 on 2026-12-04 and switched on:** Switch Case `a79b16` got a new case **say** with a new Greeting **`a8e386d`** (text from the same `/api/exotel/flow/prompt` URL as the dial Greeting `aee7100`; next = the Gather `a169ff7`). The cases **menu** and **sticky** now point to `a8e386d` instead of straight to the Gather. `EXOTEL_MENU_VIA_GREETING=on` in Vercel. To undo: set it to `off` (the Greeting then only says "Please hold.") or point menu/sticky back to `a169ff7`.
+
 ### How the steps map to the routing engine
 
 | Exotel event | Engine |
