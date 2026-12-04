@@ -1,7 +1,7 @@
 import type { Store } from "../data/types";
 import { canCallbackTransfer, currentAgentId } from "./transfer-rules";
 import { AppError, badRequest, conflict, isConflict, isStaleWrite, notFound } from "../data/types";
-import type { Call, CallSession, CallTransfer, Department, DialResult, Reminder, RouteStep, SessionState, TeamMember } from "@/types";
+import type { Call, CallSession, CallTransfer, Department, DialResult, RedirectWhy, Reminder, RouteStep, SessionState, TeamMember } from "@/types";
 import type { TelephonyProvider } from "../telephony/provider.interface";
 import { normalizePhone } from "../utils/phone";
 import { isWithinOfficeHours } from "../utils/date";
@@ -96,7 +96,7 @@ export async function currentStep(ctx: EngineCtx, callId: string): Promise<Route
       // redirected to someone without an extension: still name who the call goes to (2026-12-01)
       // (only together with the redirect message: an empty message in Settings keeps it quiet)
       const lang = callLanguage(cfg.prompts, s.context.language);
-      const redirected = redirectPrompt(P.redirecting, s.context.redirectedFrom);
+      const redirected = whyPrompt(P.redirecting, s.context.redirectedFrom, s.context.redirectWhy, lang);
       const next = s.context.hold ? P.hold?.trim() || undefined
         : connectingPrompt(P.connecting, target) ?? (redirected && target ? connectingTo(target.full_name, lang) : undefined);
       const said = [redirected, next].filter(Boolean).join(" ");
@@ -163,6 +163,23 @@ export function connectingPrompt(template: string | undefined, agent: Pick<TeamM
   const spoken = agent.extension.split("").join(" "); // "1 3", so TTS reads digits, not "thirteen"
   return (template || DEFAULT_CONNECTING_PROMPT).replaceAll("{name}", agent.full_name).replaceAll("{extension}", spoken);
 }
+
+/**
+ * Tell the caller what happened (2026-12-04): "Drashti is busy on another call." / "… is not
+ * answering right now." / "…'s phone could not be reached.", then that the call is being
+ * transferred. Offline / inactive people keep the Settings message ("… is not available …").
+ * Nothing when the Settings message is empty (the office turned redirect messages off).
+ */
+export function whyPrompt(template: string | undefined, name: string | null | undefined, why: RedirectWhy | null | undefined, lang: "hi" | "en"): string | undefined {
+  if (!name || !template?.trim()) return undefined;
+  if (!why || why === "unavailable") return redirectPrompt(template, name);
+  const what = lang === "hi"
+    ? { busy: `${name} अभी दूसरी कॉल पर व्यस्त हैं।`, no_answer: `${name} अभी कॉल का जवाब नहीं दे रहे हैं।`, failed: `${name} का फ़ोन अभी नहीं लग रहा है।` }[why]
+    : { busy: `${name} is busy on another call.`, no_answer: `${name} is not answering right now.`, failed: `${name}'s phone could not be reached.` }[why];
+  return `${what} ${transferTail(lang)}`;
+}
+export const transferTail = (lang: "hi" | "en") =>
+  lang === "hi" ? "आपकी कॉल ट्रांसफ़र की जा रही है। कृपया लाइन पर बने रहिए।" : "Your call is being transferred. Please stay on the line.";
 
 /** "Drashti is not available right now, so your call is being redirected…". Nothing when not redirected or the message is empty. */
 export function redirectPrompt(template: string | undefined, name: string | null | undefined): string | undefined {
@@ -301,8 +318,9 @@ export async function handleInput(ctx: EngineCtx, callId: string, rawDigits: str
       await save(ctx, l, { department_id: l.session.context.lastOffer!.departmentId ?? l.call.department_id }, { context: { lastOffer: { ...l.session.context.lastOffer!, done: true } } });
       return dial(ctx, l, offered, `Caller chose their sticky agent: ${offered.full_name}`, "crm");
     }
-    if (/^[3-9]$/.test(digits)) {
-      await save(ctx, l, {}, { context: { lastOffer: { ...l.session.context.lastOffer!, done: true } } }, `Key ${digits} on the last-contact offer -> menu key ${digits}`);
+    // a department key or an extension (2+ digits) typed during the offer: act on it at once (2026-12-04)
+    if (/^[3-9]$/.test(digits) || looksLikeExtension(digits)) {
+      await save(ctx, l, {}, { context: { lastOffer: { ...l.session.context.lastOffer!, done: true } } }, `${digits.length > 1 ? "Extension" : "Key"} ${digits} on the last-contact offer -> as from the menu`);
       return handleInput(ctx, callId, digits);
     }
     await save(ctx, l, {}, { context: { lastOffer: { ...l.session.context.lastOffer!, done: true } } },
@@ -422,6 +440,7 @@ async function dial(ctx: EngineCtx, l: Loaded, agent: TeamMember, reason: string
       : agent.status !== "available" ? `${agent.full_name} is ${agent.status}` : `${agent.full_name} has no phone number in TeleCRM`;
     // only a single requested person counts (not the next member of a CRM desk or department group)
     const redirectedFrom = p.redirectedFrom ?? (p.pool ? undefined : agent.full_name);
+    if (!p.redirectedFrom && redirectedFrom) await save(ctx, l, {}, { context: { redirectWhy: agent.is_active && agent.status === "busy" ? "busy" : "unavailable" } });
     return nextAfter(ctx, l, { ...p, tried: [...tried, agent.id], redirectedFrom }, `${reason}; ${why}`);
   }
   await ctx.provider.dialAgent({ callId: l.call.id, agent, reason });
@@ -559,6 +578,7 @@ export async function handleDialResult(ctx: EngineCtx, callId: string, result: D
   const names = opts.rung && opts.rung.length > 1 ? `${opts.rung.length} agents` : target.full_name;
   // the caller is told who did not pick up and who they are put through to next (2026-12-01)
   const redirectedFrom = opts.rung && opts.rung.length > 1 ? undefined : target.full_name;
+  if (redirectedFrom) await save(ctx, l, {}, { context: { redirectWhy: result === "busy" ? "busy" : result === "failed" ? "failed" : "no_answer" } });
   return nextAfter(ctx, l, { fallback: c.fallback ?? "crm", pool: c.pool, poolDept: c.poolDept, tried, redirectedFrom }, `${names}: ${result.replace("_", " ")}`);
 }
 

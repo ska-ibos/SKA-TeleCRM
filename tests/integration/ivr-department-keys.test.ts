@@ -85,3 +85,54 @@ describe("IVR department keys, end to end through the Exotel steps", () => {
     expect(t.nameOf((await Flow.connect(t.ctx(MON_11AM), t.q(s))).destination.numbers[0])).toBe("Jinofer");
   });
 });
+
+describe("2026-12-04 fixes, through the Exotel steps", () => {
+  it("an extension typed during the 'you last spoke with' offer rings that extension, not the offered person", async () => {
+    const t = await setupLive("ring_department_group");
+    await t.store.update("team_members", t.member("Prachi").id, { extension: "12" });
+    await E.placeOutbound(t.ctx(MON_11AM), { agentId: t.member("Shruti").id, to: "99090 22001", result: "answered" });
+    const s = "CA-ext", now = at(MON_11AM, 1);
+    await Flow.start(t.ctx(now), t.q(s));
+    const offer = await Flow.gather(t.ctx(now), t.q(s));
+    expect(offer.gather_prompt.text).toContain("Pichhli baar aapki baat Shruti");
+    expect(offer).toMatchObject({ max_input_digits: 7, finish_on_key: "#" }); // the whole extension arrives
+    const r = await Flow.input(t.ctx(now), t.q(s, { digits: '"12"' }));
+    expect(r.select).toBe("dial");
+    expect(t.nameOf((await Flow.connect(t.ctx(now), t.q(s))).destination.numbers[0])).toBe("Prachi");
+  });
+
+  it("1 alone during the offer still rings the offered person", async () => {
+    const t = await setupLive("ring_department_group");
+    await E.placeOutbound(t.ctx(MON_11AM), { agentId: t.member("Shruti").id, to: "99090 22001", result: "answered" });
+    const s = "CA-one", now = at(MON_11AM, 1);
+    await Flow.start(t.ctx(now), t.q(s));
+    await Flow.input(t.ctx(now), t.q(s, { digits: '"1"' }));
+    expect(t.nameOf((await Flow.connect(t.ctx(now), t.q(s))).destination.numbers[0])).toBe("Shruti");
+  });
+
+  it.each([
+    ["busy", "Prachi is busy on another call."],
+    ["no-answer", "Prachi is not answering right now."],
+    ["failed", "Prachi's phone could not be reached."],
+  ])("when the extension's phone gives '%s', the caller is told so, then who the call goes to", async (status, said) => {
+    const t = await setupLive("ring_department_group");
+    process.env.EXOTEL_ANNOUNCE_REDIRECT = "on";
+    try {
+      await t.store.update("team_members", t.member("Prachi").id, { extension: "12" });
+      await setPrompts(t.store, { main_language: "en" });
+      const s = `CA-${status}`;
+      await Flow.start(t.ctx(MON_11AM), t.q(s));
+      await Flow.input(t.ctx(MON_11AM), t.q(s, { digits: '"12"' }));
+      await Flow.connect(t.ctx(MON_11AM), t.q(s));
+      await Flow.connect(t.ctx(MON_11AM), t.q(s, { DialCallStatus: status, DialWhomNumber: "09811100012" }));
+      const words = await Flow.prompt(t.ctx(MON_11AM), t.q(s));
+      expect(words).toBe(`${said} Your call is being transferred. Please stay on the line. We are connecting you to Jinofer.`);
+    } finally { delete process.env.EXOTEL_ANNOUNCE_REDIRECT; }
+  });
+
+  it("short forms are spelled out for the phone voice: F A, C R M, G S T, M I S, R O C", async () => {
+    const { speakable } = await import("@/lib/utils/speech");
+    expect(speakable("For FA 360, press 3. For our CRM team, press 1. GST, MIS, ROC, KYC.")).toBe("For F A 360, press 3. For our C R M team, press 1. G S T, M I S, R O C, K Y C.");
+    expect(speakable("FAQ, CRMs and fast")).toBe("FAQ, CRMs and fast"); // whole words only
+  });
+});

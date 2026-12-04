@@ -14,7 +14,8 @@ describe("busy / redirected announcement", () => {
     const r = await E.handleInput(t.ctx(MON_11AM), s.callId, "205");
     expect(r).toMatchObject({ action: "dial", agent: { name: "Jinofer" } });
     // then who the call goes to, even without an extension (2026-12-01)
-    expect(r.prompt).toBe(`${DEFAULT_REDIRECTING_PROMPT.replaceAll("{name}", "Komal")} आपको Jinofer से जोड़ा जा रहा है।`);
+    // busy = on another call (2026-12-04: the caller is told what happened)
+    expect(r.prompt).toBe("Komal अभी दूसरी कॉल पर व्यस्त हैं। आपकी कॉल ट्रांसफ़र की जा रही है। कृपया लाइन पर बने रहिए। आपको Jinofer से जोड़ा जा रहा है।");
     expect(r.trail.at(-1)).toContain("caller told Komal is not available");
   });
 
@@ -32,7 +33,7 @@ describe("busy / redirected announcement", () => {
     await t.store.update("team_members", t.member("Komal").id, { extension: "205", status: "busy" });
     const s = await E.startInbound(t.ctx(MON_11AM), { from: t.phone });
     const r = await E.handleInput(t.ctx(MON_11AM), s.callId, "205");
-    expect(r.prompt).toContain("Komal is not available right now, so your call is being redirected");
+    expect(r.prompt).toBe("Komal is busy on another call. Your call is being transferred. Please stay on the line. We are connecting you to Jinofer.");
   });
 
   it("is said when the caller accepts a sticky agent who has gone busy", async () => {
@@ -48,7 +49,7 @@ describe("busy / redirected announcement", () => {
     await t.store.update("team_members", t.member("Hiren").id, { status: "busy" }); // went busy meanwhile
     const r = await E.handleStickyChoice(t.ctx(MON_11AM), s.callId, "1");
     expect(r).toMatchObject({ action: "dial", agent: { name: "Jinofer" } });
-    expect(r.prompt).toContain("Hiren abhi uplabdh nahi hain");
+    expect(r.prompt).toContain("Hiren अभी दूसरी कॉल पर व्यस्त हैं।");
   });
 
   it("is not said for a normal CRM-desk call, or when the message is left empty", async () => {

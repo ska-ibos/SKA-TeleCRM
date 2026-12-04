@@ -4,7 +4,7 @@
  * spelled out letter by letter. Applied to every text TeleCRM sends to Exotel, so greetings
  * typed in Settings and department names are covered too.
  */
-const SPELL_OUT = ["MIS", "ROC"];
+const SPELL_OUT = ["MIS", "ROC", "FA", "CRM", "GST", "KYC"]; // FA, CRM, GST, KYC added 2026-12-04
 const PATTERN = new RegExp(`\\b(${SPELL_OUT.join("|")})\\b`, "g");
 
 export function speakable(text: string): string;

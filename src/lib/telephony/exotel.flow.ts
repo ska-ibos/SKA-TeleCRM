@@ -218,7 +218,8 @@ async function gatherParts(ctx: EngineCtx, p: ExotelParams): Promise<{ parts: st
     const P0 = promptsFor(cfg.prompts, callLanguage(cfg.prompts, chosen));
     const client = !chosen && call.client_id ? await ctx.store.get<Client>("clients", call.client_id) : null;
     const welcome = client && P0.known_caller ? P0.known_caller.replaceAll("{name}", client.name) : "";
-    return { parts: [welcome, chosen ? "" : P0.recording_notice, step.prompt], repeat: [step.prompt], oneKey: true, welcome: welcome || undefined };
+    // not one key only: an extension typed here ("12#") must reach the engine whole (2026-12-04)
+    return { parts: [welcome, chosen ? "" : P0.recording_notice, step.prompt], repeat: [step.prompt], oneKey: false, welcome: welcome || undefined };
   }
   const P = promptsFor(cfg.prompts, callLanguage(cfg.prompts, chosen));
   const menu = Engine.menuPrompt(cfg.prompts, chosen); // before a choice: language option + main-language menu

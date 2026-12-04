@@ -7,7 +7,7 @@ describe("speakable", () => {
   it("spells MIS and ROC letter by letter, as whole words only", () => {
     expect(speakable("For MIS, press 5. For ROC, press 9.")).toBe("For M I S, press 5. For R O C, press 9.");
     expect(speakable("MIS ke liye 5 dabaiye.")).toBe("M I S ke liye 5 dabaiye.");
-    expect(speakable("Mission, MISC, missed call, GST")).toBe("Mission, MISC, missed call, GST");
+    expect(speakable("Mission, MISC, missed call, GST")).toBe("Mission, MISC, missed call, G S T");
     expect(speakable(undefined)).toBeUndefined();
   });
 });

@@ -38,6 +38,8 @@ export interface Call {
   provider_call_id: string | null; started_at: string; answered_at: string | null; ended_at: string | null;
   duration_sec: number | null; created_at: string;
 }
+/** busy = rejected the call or on another call; no_answer = did not pick up; failed = phone not reachable; unavailable = offline / inactive / no number */
+export type RedirectWhy = "busy" | "no_answer" | "failed" | "unavailable";
 export type SessionState = "greeting" | "sticky_offer" | "dialing" | "connected" | "voicemail" | "ended";
 export interface CallSession {
   id: string; call_id: string; state: SessionState; attempts: number;
@@ -47,6 +49,8 @@ export interface CallSession {
     lastOffer?: { agentId: string; departmentId?: string | null; done?: boolean } | null; redirectedFrom?: string | null; /** the caller was told who the call goes to after a missed ring (2026-12-01) */ announced?: boolean;
     /** numbers TeleCRM last asked Exotel to ring (2026-12-04): only a failed ring of one of these counts */
     dialPending?: string[] | null;
+    /** why the person asked for was not reached (2026-12-04): said to the caller */
+    redirectWhy?: RedirectWhy | null;
     /** Hold queue (2026-11-27): when the caller was put on hold and how many rings since. */
     hold?: { since: string; rings: number } | null;
     /**

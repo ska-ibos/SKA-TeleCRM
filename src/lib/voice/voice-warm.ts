@@ -2,7 +2,7 @@ import type { Store } from "../data/types";
 import type { Call, Client, Department, DepartmentMember, TeamMember } from "@/types";
 import { loadRoutingConfig } from "../routing/department.service";
 import { callLanguage, mainLanguage, otherLanguage, promptsFor, type CallLanguage } from "../constants";
-import { connectingPrompt, connectingTo, languageOffered, lastContactPrompt, menuPrompt, redirectPrompt, stickyPrompt, transferPrompt } from "../routing/routing.engine";
+import { connectingPrompt, connectingTo, languageOffered, lastContactPrompt, menuPrompt, redirectPrompt, stickyPrompt, transferPrompt, whyPrompt } from "../routing/routing.engine";
 import { fillOfficeHours } from "../utils/office-hours-text";
 import { goodbyeText, splitSentences } from "../telephony/exotel.flow";
 import { speakable } from "../utils/speech";
@@ -36,6 +36,7 @@ export async function voiceTexts(store: Store): Promise<string[]> {
       if (P.last_contact?.trim()) out.push(lastContactPrompt(cfg.prompts, chosen, m.full_name));
       for (const d of depts) if (links.some((l) => l.department_id === d.id && l.team_member_id === m.id)) out.push(stickyPrompt(P.sticky_offer, m.full_name, d.name));
       say.push(connectingPrompt(P.connecting, m) ?? "", redirectPrompt(P.redirecting, m.full_name) ?? "", connectingTo(m.full_name, lang), transferPrompt(m.full_name, lang));
+      for (const why of ["busy", "no_answer", "failed"] as const) say.push(whyPrompt(P.redirecting, m.full_name, why, lang) ?? "");
     }
   }
   // welcome by name for clients who called in the last 30 days (2026-12-04), in the main language

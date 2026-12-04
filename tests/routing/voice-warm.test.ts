@@ -12,7 +12,7 @@ describe("natural voice warm-up (2026-12-02)", () => {
     expect(texts.some((x) => x.startsWith("For English, press 0. Single Key Advisory"))).toBe(true); // first menu
     expect(texts.some((x) => x.startsWith("Welcome to Single Key Advisory"))).toBe(true); // after 0
     expect(texts).toContain("For English, press 0. Pichhli baar aapki baat Hiren se hui thi. Hiren se baat karne ke liye 1 dabaiye. Baaki options ke liye 2 dabaiye.");
-    expect(texts.some((x) => x.includes("Hiren") && x.includes("GST"))).toBe(true); // sticky offer per department
+    expect(texts.some((x) => x.includes("Hiren") && x.includes("G S T"))).toBe(true); // sticky offer per department (short forms spelled out)
     expect(texts.some((x) => x.includes("Komal"))).toBe(false); // no mobile: never rung, so never offered
     expect(texts.join(" ")).toContain("M I S");
     // the say-step sentences for each person with a mobile

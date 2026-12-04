@@ -131,7 +131,7 @@ describe("hold queue", () => {
     await t.setStatus("Komal", "busy");
     const s = await E.startInbound(t.ctx(MON_11AM), { from: t.phone });
     const r = await E.handleInput(t.ctx(MON_11AM), s.callId, "205");
-    expect(r.prompt).toMatch(/^Hiren abhi uplabdh nahi hain.*Kripya line par bane rahiye\. Hamari team ke sabhi sadasya/);
+    expect(r.prompt).toMatch(/^Hiren अभी दूसरी कॉल पर व्यस्त हैं।.*कृपया लाइन पर बने रहिए। Hamari team ke sabhi sadasya/);
   });
 });
 
