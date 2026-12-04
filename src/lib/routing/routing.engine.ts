@@ -567,10 +567,21 @@ export async function handleDialResult(ctx: EngineCtx, callId: string, result: D
   }
   // the colleague of a same-call transfer did not pick up: the transfer failed, the routing goes on
   if (h && target.id === h.toMemberId) await settleHandover(ctx, callId, h, result);
-  // a transfer was set up while this phone was still ringing (Exotel doesn't report the pick-up),
-  // and nobody answered: there is no conversation to hand over, so it is cancelled (2026-12-01)
+  // a transfer was set up while this phone was still ringing (Exotel doesn't report the pick-up)
+  // and this person did not pick up: put the caller through to the colleague chosen now
+  // (2026-12-04; it used to be cancelled, and the call went on to the CRM desk instead)
   const waiting = l.session.context.handover && !l.session.context.handover.started ? l.session.context.handover : null;
-  if (waiting) await dropWaitingHandover(ctx, callId, waiting, `${target.full_name} did not answer`);
+  if (waiting) {
+    const to = await agentOf(ctx, waiting.toMemberId);
+    const t = await ctx.store.get<CallTransfer>("call_transfers", waiting.transferId);
+    if (to?.is_active && to.id !== target.id && t?.status === "initiated") {
+      await save(ctx, l, {}, { context: { handover: { ...waiting, started: true, answeredAt: null }, redirectWhy: result === "busy" ? "busy" : result === "failed" ? "failed" : "no_answer" } },
+        `${target.full_name}: ${result.replace("_", " ")} -> transfer to ${to.full_name} goes ahead`);
+      return dial(ctx, await load(ctx, callId), to, `Transfer from ${(await agentOf(ctx, waiting.fromMemberId))?.full_name ?? "agent"} -> ${to.full_name} (${target.full_name} did not pick up)`,
+        { fallback: "crm", tried: [target.id], redirectedFrom: target.full_name });
+    }
+    await dropWaitingHandover(ctx, callId, waiting, `${target.full_name} did not answer`);
+  }
   // the transfer bookkeeping above saved the session: continue from the fresh state
   if (waiting || (h && target.id === h.toMemberId)) l = await load(ctx, callId);
   const c = l.session.context;
@@ -619,16 +630,23 @@ export async function noteDialPending(ctx: EngineCtx, callId: string, numbers: s
 export async function handoverCall(
   ctx: EngineCtx, p: { callId: string; fromMemberId: string | null; toMemberId: string; departmentId?: string | null },
 ) {
-  const l = await load(ctx, p.callId);
+  let l = await load(ctx, p.callId);
   if (l.call.direction !== "inbound" || l.call.ended_at || !["dialing", "connected"].includes(l.session.state) || !canCallbackTransfer(l.call)) {
     throw badRequest("Only a live incoming call that is with an agent can be transferred on the same call");
   }
-  if (l.session.context.handover && !l.session.context.handover.started) throw conflict("A transfer is already waiting: hang up to put the caller through");
+  // choosing someone else while a transfer waits replaces it (2026-12-04; it used to be refused).
+  // Checks on the new person come first, so a refused choice leaves the waiting transfer as it is.
+  const replacing = l.session.context.handover && !l.session.context.handover.started ? l.session.context.handover : null;
   const to = await agentOf(ctx, p.toMemberId);
   if (!to || !to.is_active) throw notFound("Target agent");
   if (to.id === currentAgentId(l.call)) throw conflict(`The call is already with ${to.full_name}`);
   if (to.status !== "available") throw badRequest(`${to.full_name} is ${to.status} right now. Choose someone who is available.`, { to_member_id: `${to.full_name} is ${to.status}` });
   if (unreachable(ctx, to)) throw badRequest(`Add a mobile number for ${to.full_name} under Team first`, { to_member_id: "No mobile number on the Team page" });
+  if (replacing) {
+    if (replacing.toMemberId === to.id) throw conflict(`A transfer to ${to.full_name} is already waiting: hang up to put the caller through`);
+    await dropWaitingHandover(ctx, p.callId, replacing, `replaced by a transfer to ${to.full_name}`);
+    l = await load(ctx, p.callId);
+  }
   const from = await agentOf(ctx, p.fromMemberId ?? currentAgentId(l.call));
   const departmentId = p.departmentId ?? l.call.department_id;
   // one transfer in flight per call (unique index): a second click gets a clear 409

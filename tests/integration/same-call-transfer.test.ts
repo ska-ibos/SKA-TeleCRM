@@ -121,16 +121,33 @@ describe("same-call transfer", () => {
 });
 
 describe("a transfer set up while the agent's phone was still ringing (2026-12-01)", () => {
-  it("the agent never answers: the transfer is cancelled (not left 'in progress') and the call goes on", async () => {
+  it.each(["no-answer", "busy", "failed"])("the agent's phone was still ringing (%s): the transfer goes ahead and rings Hiren (2026-12-04)", async (status) => {
     const t = await setupLive();
     const c = await t.talking(); // Jinofer's phone rings; Exotel can't tell us whether she picked up
     await E.handoverCall(t.ctx(at(MON_11AM, 0.01)), { callId: c.id, fromMemberId: t.member("Jinofer").id, toMemberId: t.member("Hiren").id });
-    // Jinofer's phone rings out
-    await Flow.connect(t.ctx(at(MON_11AM, 0.02)), t.q({ DialCallStatus: "no-answer", DialWhomNumber: "09811100001" }));
-    expect((await t.transfers(c.id))[0].status).toBe("failed");
-    const [s] = await t.store.list<{ context: { handover?: unknown; trail?: string[] } }>("call_sessions", { eq: { call_id: c.id } });
-    expect(s.context.handover).toBeNull();
-    expect(s.context.trail?.some((x) => /Transfer to Hiren cancelled: Jinofer did not answer/.test(x))).toBe(true);
+    // Jinofer does not pick up / cuts it: the caller is put through to Hiren, not to the CRM desk
+    const next = await Flow.connect(t.ctx(at(MON_11AM, 0.02)), t.q({ DialCallStatus: status, DialWhomNumber: "09811100001" }));
+    expect(next.destination.numbers).toEqual(["+919811100002"]); // Hiren
+    expect(next.start_call_playback?.value ?? "").not.toContain("CRM");
+    const [s] = await t.store.list<{ context: { handover?: { started?: boolean }; trail?: string[] } }>("call_sessions", { eq: { call_id: c.id } });
+    expect(s.context.handover?.started).toBe(true);
+    expect(s.context.trail?.some((x) => /transfer to Hiren goes ahead/.test(x))).toBe(true);
+    // Hiren picks up: the transfer is answered
+    await Flow.end(t.ctx(at(MON_11AM, 0.05)), t.q({ DialCallStatus: "completed", DialCallDuration: "40" }));
+    expect((await t.transfers(c.id))[0].status).toBe("answered");
+  });
+
+  it("choosing someone else replaces the waiting transfer; the same person again is refused (2026-12-04)", async () => {
+    const t = await setupLive();
+    const c = await t.talking();
+    await E.handoverCall(t.ctx(at(MON_11AM, 0.01)), { callId: c.id, fromMemberId: t.member("Jinofer").id, toMemberId: t.member("Hiren").id });
+    await E.handoverCall(t.ctx(at(MON_11AM, 0.015)), { callId: c.id, fromMemberId: t.member("Jinofer").id, toMemberId: t.member("Komal").id });
+    const tr = await t.transfers(c.id);
+    expect(tr.map((x) => x.status).sort()).toEqual(["failed", "initiated"]);
+    await expect(E.handoverCall(t.ctx(at(MON_11AM, 0.016)), { callId: c.id, fromMemberId: t.member("Jinofer").id, toMemberId: t.member("Komal").id })).rejects.toMatchObject({ status: 409 });
+    // Jinofer does not pick up: the caller goes to Komal, the latest choice
+    const next = await Flow.connect(t.ctx(at(MON_11AM, 0.02)), t.q({ DialCallStatus: "no-answer", DialWhomNumber: "09811100001" }));
+    expect(next.destination.numbers).toEqual([PHONES.Komal]);
   });
 
   it("the caller hangs up before the agent did: the waiting transfer is cancelled too", async () => {

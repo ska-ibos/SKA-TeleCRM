@@ -14,7 +14,8 @@ async function serve(ctx: Ctx, head: boolean) {
   try {
     const wav = await voiceFile(file);
     if (!wav) return new Response("Not found", { status: 404 });
-    const headers = { "content-type": "audio/wav", "content-length": String(wav.length), "cache-control": "public, max-age=31536000, immutable", "accept-ranges": "none" };
+    // Vercel's CDN keeps a copy too (2026-12-04): Exotel's later fetches never wait on the shared database
+    const headers = { "content-type": "audio/wav", "content-length": String(wav.length), "cache-control": "public, max-age=31536000, immutable", "cdn-cache-control": "public, max-age=31536000, immutable", "accept-ranges": "none" };
     return new Response(head ? null : new Uint8Array(wav), { headers });
   } catch (e) {
     console.error("[voice] serving", file, (e as Error).message);

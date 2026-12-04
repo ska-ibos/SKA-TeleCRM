@@ -1,7 +1,7 @@
 import type { Call, CallSession, CallTransfer, Client, DialResult, RouteStep, TeamMember } from "@/types";
 import { AppError, isConflict } from "../data/types";
 import { normalizePhone } from "../utils/phone";
-import { loadRoutingConfig } from "../routing/department.service";
+import { loadRoutingConfig, peekRoutingConfig } from "../routing/department.service";
 import { callLanguage, promptsFor, type HoldQueue } from "../constants";
 import * as Engine from "../routing/routing.engine";
 import { holdToneUrl } from "./hold-tone";
@@ -235,6 +235,17 @@ async function gatherParts(ctx: EngineCtx, p: ExotelParams): Promise<{ parts: st
     return { parts, repeat: [P.reprompt, menu], oneKey: false, welcome: welcome || undefined };
   }
   return { parts, repeat: [P.reprompt, menu], oneKey: false };
+}
+
+/**
+ * The menu as text from the cached settings, without the database (2026-12-04): what the Gather
+ * answers when the database is too slow to answer within Exotel's limit, so the caller hears the
+ * menu (in Exotel's voice) instead of the call failing.
+ */
+export function fallbackGather(): GatherResponse {
+  const cfg = peekRoutingConfig();
+  const text = speakable(Engine.menuPrompt(cfg.prompts, undefined));
+  return { gather_prompt: { text }, max_input_digits: GATHER.maxDigits, finish_on_key: "#", input_timeout: GATHER.inputTimeoutSec, repeat_menu: GATHER.repeatMenu, repeat_gather_prompt: { text } };
 }
 
 /** Passthru after each Gather: apply the keypress (menu key / extension / sticky choice). */

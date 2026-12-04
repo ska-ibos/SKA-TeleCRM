@@ -34,6 +34,8 @@ export async function getCrmDeskMembers(store: Store): Promise<TeamMember[]> {
 export const CONFIG_TTL_MS = 30_000;
 let cached: { at: number; cfg: RoutingConfig } | null = null;
 export function forgetRoutingConfig() { cached = null; }
+/** The cached settings, or the defaults, without touching the database (for answers under time pressure). */
+export function peekRoutingConfig(): RoutingConfig { return structuredClone(cached?.cfg ?? (DEFAULT_ROUTING_CONFIG as RoutingConfig)); }
 
 export async function loadRoutingConfig(store: Store): Promise<RoutingConfig> {
   const live = store.capabilities?.mode === "supabase";

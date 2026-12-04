@@ -52,6 +52,19 @@ const BUCKET = "tc-voice";
 let sbClips: ClipStore | null = null;
 const known = new Set<string>(); // keys seen in storage by this server instance
 let listedAt = 0;
+/** Recently used clips in memory (2026-12-04), at most ~40 MB, so a slow database doesn't delay the audio. */
+const memo = new Map<string, Buffer>();
+let memoBytes = 0;
+function remember(k: string, wav: Buffer) {
+  if (memo.has(k)) return;
+  memo.set(k, wav);
+  memoBytes += wav.length;
+  for (const [old, b] of memo) {
+    if (memoBytes <= 40 * 1024 * 1024) break;
+    memo.delete(old);
+    memoBytes -= b.length;
+  }
+}
 /** Supabase Storage clips (service role; the bucket is private, Exotel gets them through our route). */
 export async function storageClips(): Promise<ClipStore> {
   if (sbClips) return sbClips;
@@ -59,10 +72,14 @@ export async function storageClips(): Promise<ClipStore> {
   const sb = createAdminClient().storage.from(BUCKET);
   sbClips = {
     async get(k) {
+      const hit = memo.get(k);
+      if (hit) return hit;
       const { data, error } = await sb.download(`${k}.wav`);
       if (error || !data) return null;
       known.add(k);
-      return Buffer.from(await data.arrayBuffer());
+      const wav = Buffer.from(await data.arrayBuffer());
+      remember(k, wav);
+      return wav;
     },
     async has(k) {
       if (known.has(k)) return true;
@@ -82,6 +99,7 @@ export async function storageClips(): Promise<ClipStore> {
       const { error } = await sb.upload(`${k}.wav`, w, { contentType: "audio/wav", upsert: true });
       if (error) throw new Error(`Saving the voice clip failed: ${error.message}`);
       known.add(k);
+      remember(k, w);
     },
   };
   return sbClips;

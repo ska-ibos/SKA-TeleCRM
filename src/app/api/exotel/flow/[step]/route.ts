@@ -10,6 +10,8 @@ import { after } from "next/server";
 
 /** How long the first step may take before answering "menu" (Exotel waits ~5 s). */
 const START_BUDGET_MS = 4000;
+/** The same for the menu (Gather). */
+const STEP_BUDGET_MS = 4000;
 
 /**
  * Exotel call-flow applet URLs (see docs/exotel-integration.md for the flow to build):
@@ -89,7 +91,17 @@ const handle = api<Ctx>(async (req, routeCtx) => {
           const r = await Flow[step](ctx, p);
           return { result: text(JSON.stringify({ select: r.select })) };
         }
-        case "gather": return { result: json(await Flow.gather(ctx, p)) };
+        // the menu must answer in time too: after STEP_BUDGET_MS the menu as text from the cached settings
+        case "gather": {
+          const work = Flow.gather(ctx, p);
+          const r = await Promise.race([work, new Promise<null>((res) => setTimeout(() => res(null), STEP_BUDGET_MS))]);
+          if (!r) {
+            after(() => work.then(() => undefined, () => undefined));
+            console.warn(`[exotel] flow/gather ${p.CallSid ?? "-"} slow database: answered the menu as text after ${STEP_BUDGET_MS} ms`);
+            return { result: json(Flow.fallbackGather()) };
+          }
+          return { result: json(r) };
+        }
         // the Greeting's words in the natural voice, played by a Gather (2026-12-04)
         case "say": return { result: json(await Flow.say(ctx, p)) };
         case "connect": return { result: json(await Flow.connect(ctx, p)) };

@@ -63,3 +63,14 @@ describe("first step answered early (START_BUDGET_MS)", () => {
     expect(await store.list("calls", { eq: { provider_call_id: "CA-slow" } })).toHaveLength(1);
   });
 });
+
+describe("menu answered without the database (fallbackGather)", () => {
+  it("is the full menu as text from the cached settings, with extensions allowed", async () => {
+    const Flow = await import("@/lib/telephony/exotel.flow");
+    forgetRoutingConfig();
+    const g = Flow.fallbackGather();
+    expect(g.gather_prompt.text).toMatch(/Welcome to Single Key Advisory/);
+    expect(g.gather_prompt.text).toContain("F A 360"); // short forms still spelled out
+    expect(g).toMatchObject({ max_input_digits: 7, finish_on_key: "#" });
+  });
+});

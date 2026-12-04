@@ -28,7 +28,8 @@ export function TransferBox({ d, reload, title = true, compact = false, onDone }
   const c = d.call;
   const team = useApi<MemberRow[]>("/api/team");
   const depts = useApi<Department[]>("/api/departments");
-  const [to, setTo] = useState(""), [dept, setDept] = useState(c.department_id ?? ""), [result, setResult] = useState<DialResult>("answered");
+  // every active member is listed (2026-12-04): the call's department no longer narrows the list
+  const [to, setTo] = useState(""), [dept, setDept] = useState(""), [result, setResult] = useState<DialResult>("answered");
   const [busy, setBusy] = useState(false);
   const [toErr, setToErr] = useState("");
   // recording a handset transfer needs the IVR session in "connected"; call-back works for any transferable call
@@ -42,7 +43,9 @@ export function TransferBox({ d, reload, title = true, compact = false, onDone }
   // follow a call-back until the colleague reaches the client (or not)
   useEffect(() => { if (!inFlight) return; const t = setInterval(reload, 5000); return () => clearInterval(t); }, [inFlight, reload]);
   // agent and department pickers narrow each other (see lib/utils/agent-dept.ts)
-  const available = (team.data ?? []).filter((m) => m.is_active && m.id !== withAgent);
+  // everyone active except who has the call now; Available people first, then by name
+  const available = (team.data ?? []).filter((m) => m.is_active && m.id !== withAgent)
+    .sort((a, b) => Number(b.status === "available") - Number(a.status === "available") || a.full_name.localeCompare(b.full_name));
   const deptList = (depts.data ?? []).filter((x) => x.kind === "department");
   const agents: Option[] = agentChoices(available, dept).map((m) => ({ value: m.id, label: m.full_name, hint: [m.status, m.departments?.map((x) => x.name).join(", ")].filter(Boolean).join(" · ") }));
   const deptOpts: Option[] = [{ value: "", label: "— none —" }, ...deptChoices(available, deptList, to).map((x) => ({ value: x.id, label: `${x.ivr_key} · ${x.name}` }))];
