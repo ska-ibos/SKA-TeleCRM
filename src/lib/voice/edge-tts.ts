@@ -8,16 +8,18 @@ import { pcmToWav } from "./wav";
  *   EDGE_TTS_VOICE  a Microsoft neural voice name (default en-IN-NeerjaNeural)
  * Returns an 8 kHz mono WAV (Edge gives 24 kHz MP3, decoded here).
  */
-export const DEFAULT_EDGE_VOICE = "en-IN-NeerjaNeural";
+/** One voice for the whole call, English and Hindi (2026-12-04: the office did not want the voice to change mid-call). Swara speaks both. */
+export const DEFAULT_EDGE_VOICE = "hi-IN-SwaraNeural";
 
-export const DEFAULT_EDGE_VOICE_HI = "hi-IN-SwaraNeural";
+export const DEFAULT_EDGE_VOICE_HI = DEFAULT_EDGE_VOICE;
 /** Text in Devanagari is Hindi: read by the Hindi voice (2026-12-04). */
 export const isHindiScript = (text: string) => /[ऀ-ॿ]/.test(text);
 
 /** The voice for this text: the Hindi voice for Devanagari, else the main one. */
 export function edgeVoice(env: Record<string, string | undefined> = process.env, text = ""): string {
   const hindi = isHindiScript(text);
-  const v = (hindi ? env.EDGE_TTS_VOICE_HI : env.EDGE_TTS_VOICE)?.trim() || (hindi ? DEFAULT_EDGE_VOICE_HI : DEFAULT_EDGE_VOICE);
+  // EDGE_TTS_VOICE_HI only if set on purpose: otherwise Hindi uses the same voice as everything else
+  const v = (hindi ? env.EDGE_TTS_VOICE_HI?.trim() || env.EDGE_TTS_VOICE : env.EDGE_TTS_VOICE)?.trim() || DEFAULT_EDGE_VOICE;
   if (!/^[a-z]{2,3}-[A-Z]{2}-[A-Za-z]+Neural$/.test(v)) throw new Error(`${hindi ? "EDGE_TTS_VOICE_HI" : "EDGE_TTS_VOICE"} must be a Microsoft neural voice name such as ${hindi ? DEFAULT_EDGE_VOICE_HI : DEFAULT_EDGE_VOICE}`);
   return v;
 }

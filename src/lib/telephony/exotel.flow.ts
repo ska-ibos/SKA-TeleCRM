@@ -323,7 +323,7 @@ export interface ConnectResponse {
   /** What the caller hears while the phone rings / while on hold (Exotel dynamic Connect, v1.0). */
   music_on_hold: { type: "default_tone" | "operator_tone" } | { type: "custom_tone"; value: string };
   /** Spoken when the person rung answers; "both" = the caller hears it too (2026-12-01). */
-  start_call_playback?: { playback_to: "both" | "callee"; type: "text"; value: string };
+  start_call_playback?: { playback_to: "both" | "callee"; type: "text" | "audio_url"; value: string };
 }
 
 /**
@@ -401,7 +401,9 @@ export async function connect(ctx: EngineCtx, p: ExotelParams): Promise<ConnectR
       const cfg = await loadRoutingConfig(ctx.store);
       const lang = callLanguage(cfg.prompts, session.context.language);
       const value = speakable(Engine.redirectAnnouncement(session.context.redirectedFrom, group.length === 1 ? group[0].full_name : null, lang));
-      playback = { playback_to: "both", type: "text", value };
+      // in the natural voice when its clips are ready (2026-12-04: Exotel's voice here changed the voice mid-call)
+      const audio = await voiceUrl(splitSentences(value), { budgetMs: 1500 });
+      playback = audio ? { playback_to: "both", type: "audio_url", value: audio } : { playback_to: "both", type: "text", value };
     }
   } else if (session?.state === "connected") {
     const agent = session.target_agent_id ? await ctx.store.get<TeamMember>("team_members", session.target_agent_id) : null;

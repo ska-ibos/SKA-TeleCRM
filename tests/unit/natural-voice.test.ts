@@ -73,11 +73,14 @@ describe("Microsoft Edge voice (free, 2026-12-04)", () => {
   it("checks the voice name, converts samples, and keys clips by provider and voice", async () => {
     const { edgeVoice, floatToPcm16 } = await import("@/lib/voice/edge-tts");
     const { voiceId, voiceProvider } = await import("@/lib/voice/voice.service");
-    expect(edgeVoice({})).toBe("en-IN-NeerjaNeural");
+    expect(edgeVoice({})).toBe("hi-IN-SwaraNeural"); // one voice for English and Hindi (2026-12-04)
+    expect(edgeVoice({}, "नमस्ते")).toBe("hi-IN-SwaraNeural");
+    expect(edgeVoice({ EDGE_TTS_VOICE: "en-IN-NeerjaNeural" }, "नमस्ते")).toBe("en-IN-NeerjaNeural"); // same voice unless EDGE_TTS_VOICE_HI is set
+    expect(edgeVoice({ EDGE_TTS_VOICE: "en-IN-NeerjaNeural", EDGE_TTS_VOICE_HI: "hi-IN-SwaraNeural" }, "नमस्ते")).toBe("hi-IN-SwaraNeural");
     expect(() => edgeVoice({ EDGE_TTS_VOICE: "Neerja; rm -rf" })).toThrow(/EDGE_TTS_VOICE/);
     expect(floatToPcm16(new Float32Array([0, 1, -1, 2])).readInt16LE(2)).toBe(32767);
     expect(voiceProvider({})).toBe("edge");
-    expect(voiceId({})).toBe("edge:en-IN-NeerjaNeural");
+    expect(voiceId({})).toBe("edge:hi-IN-SwaraNeural");
     expect(clipKey("Hello", {})).not.toBe(clipKey("Hello", { EDGE_TTS_VOICE: "en-IN-PrabhatNeural" }));
     expect(clipKey("Hello", {})).not.toBe(clipKey("Hello", { VOICE_PROVIDER: "gemini", GEMINI_API_KEY: "k" }));
   });

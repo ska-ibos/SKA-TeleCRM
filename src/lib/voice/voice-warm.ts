@@ -2,7 +2,7 @@ import type { Store } from "../data/types";
 import type { Call, Client, Department, DepartmentMember, TeamMember } from "@/types";
 import { loadRoutingConfig } from "../routing/department.service";
 import { callLanguage, mainLanguage, otherLanguage, promptsFor, type CallLanguage } from "../constants";
-import { connectingPrompt, connectingTo, languageOffered, lastContactPrompt, menuPrompt, redirectPrompt, stickyPrompt, transferPrompt, whyPrompt } from "../routing/routing.engine";
+import { connectingPrompt, connectingTo, languageOffered, lastContactPrompt, menuPrompt, redirectAnnouncement, redirectPrompt, stickyPrompt, transferPrompt, whyPrompt } from "../routing/routing.engine";
 import { fillOfficeHours } from "../utils/office-hours-text";
 import { goodbyeText, splitSentences } from "../telephony/exotel.flow";
 import { speakable } from "../utils/speech";
@@ -37,6 +37,7 @@ export async function voiceTexts(store: Store): Promise<string[]> {
       for (const d of depts) if (links.some((l) => l.department_id === d.id && l.team_member_id === m.id)) out.push(stickyPrompt(P.sticky_offer, m.full_name, d.name));
       say.push(connectingPrompt(P.connecting, m) ?? "", redirectPrompt(P.redirecting, m.full_name) ?? "", connectingTo(m.full_name, lang), transferPrompt(m.full_name, lang));
       for (const why of ["busy", "no_answer", "failed"] as const) say.push(whyPrompt(P.redirecting, m.full_name, why, lang) ?? "");
+      say.push(redirectAnnouncement(m.full_name, m.full_name, lang), redirectAnnouncement(null, null, lang)); // the Connect announcement
     }
   }
   // welcome by name for clients who called in the last 30 days (2026-12-04), in the main language
@@ -54,6 +55,6 @@ export async function voiceTexts(store: Store): Promise<string[]> {
 export async function warmVoice(store: Store, opts: { limit?: number; clips?: ClipStore; speak?: (t: string) => Promise<Buffer> } = {}) {
   if (!opts.clips && voiceMode() === "off") return { skipped: "natural voice is off" };
   const texts = await voiceTexts(store);
-  const r = await makeClips(opts.clips ?? await storageClips(), texts, { limit: opts.limit ?? 20, speak: opts.speak });
+  const r = await makeClips(opts.clips ?? await storageClips(), texts, { limit: opts.limit ?? 40, speak: opts.speak });
   return { texts: texts.length, ...r };
 }
