@@ -6,7 +6,7 @@ import { callLanguage, promptsFor, type HoldQueue } from "../constants";
 import * as Engine from "../routing/routing.engine";
 import { holdToneUrl } from "./hold-tone";
 import { speakable } from "../utils/speech";
-import { voiceUrl } from "../voice/voice.service";
+import { clipsReady, prepareLater, voiceUrl } from "../voice/voice.service";
 import { beepUrl, menuViaGreeting } from "./beep";
 import type { EngineCtx } from "../routing/routing.engine";
 
@@ -190,13 +190,20 @@ export async function gather(ctx: EngineCtx, p: ExotelParams, opts: { voice?: (p
   // natural voice (2026-12-02): the same words as a WAV, when its clips are ready; else the text above
   const voice = opts.voice ?? ((parts: string[]) => voiceUrl(parts));
   const clean = (parts: string[]) => parts.map((s) => speakable(s?.trim() ?? "")).filter(Boolean);
-  const [a, b] = await Promise.all([voice(clean(g.parts)), voice(clean(g.repeat))]);
+  // the welcome by name is new for each client: when its clip isn't ready, play the rest in the
+  // natural voice now and make the welcome for this client's next call (2026-12-04)
+  let parts = g.parts;
+  if (!opts.voice && g.welcome && !(await clipsReady([speakable(g.welcome)]))) {
+    await prepareLater([speakable(g.welcome)]);
+    parts = g.parts.filter((x) => x !== g.welcome);
+  }
+  const [a, b] = await Promise.all([voice(clean(parts)), voice(clean(g.repeat))]);
   if (a && b) { res.gather_prompt = { audio_url: a }; res.repeat_gather_prompt = { audio_url: b }; }
   return res;
 }
 
 /** What the Gather says, as sentences (each becomes one voice clip), and whether one key is enough. */
-async function gatherParts(ctx: EngineCtx, p: ExotelParams): Promise<{ parts: string[]; repeat: string[]; oneKey: boolean }> {
+async function gatherParts(ctx: EngineCtx, p: ExotelParams): Promise<{ parts: string[]; repeat: string[]; oneKey: boolean; welcome?: string }> {
   const call = await ensureCall(ctx, p);
   const session = await sessionOf(ctx, call.id);
   const step = await Engine.currentStep(ctx, call.id);
@@ -211,7 +218,7 @@ async function gatherParts(ctx: EngineCtx, p: ExotelParams): Promise<{ parts: st
     const P0 = promptsFor(cfg.prompts, callLanguage(cfg.prompts, chosen));
     const client = !chosen && call.client_id ? await ctx.store.get<Client>("clients", call.client_id) : null;
     const welcome = client && P0.known_caller ? P0.known_caller.replaceAll("{name}", client.name) : "";
-    return { parts: [welcome, chosen ? "" : P0.recording_notice, step.prompt], repeat: [step.prompt], oneKey: true };
+    return { parts: [welcome, chosen ? "" : P0.recording_notice, step.prompt], repeat: [step.prompt], oneKey: true, welcome: welcome || undefined };
   }
   const P = promptsFor(cfg.prompts, callLanguage(cfg.prompts, chosen));
   const menu = Engine.menuPrompt(cfg.prompts, chosen); // before a choice: language option + main-language menu
@@ -224,6 +231,7 @@ async function gatherParts(ctx: EngineCtx, p: ExotelParams): Promise<{ parts: st
     const client = call.client_id ? await ctx.store.get<Client>("clients", call.client_id) : null;
     const welcome = client && P.known_caller ? P.known_caller.replaceAll("{name}", client.name) : "";
     parts = [welcome, P.recording_notice, menu];
+    return { parts, repeat: [P.reprompt, menu], oneKey: false, welcome: welcome || undefined };
   }
   return { parts, repeat: [P.reprompt, menu], oneKey: false };
 }

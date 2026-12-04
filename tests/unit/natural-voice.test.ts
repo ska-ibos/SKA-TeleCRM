@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { joinWav, pcmOf, pcmToWav, resamplePcm16, wavHeader, WAV_RATE } from "@/lib/voice/wav";
 import { forgetTtsModels, synthesize, ttsConfig } from "@/lib/voice/gemini-tts";
-import { CLIP_FILE, clipKey, makeClips, memoryClips, voiceFile, voiceMode, voiceUrl } from "@/lib/voice/voice.service";
+import { CLIP_FILE, clipKey, clipsReady, makeClips, memoryClips, prepareLater, voiceFile, voiceMode, voiceUrl } from "@/lib/voice/voice.service";
 
 const ENV = { GEMINI_API_KEY: "test-key", EXOTEL_NATURAL_VOICE: "on", APP_BASE_URL: "https://telecrm.example.com" };
 const tone = (samples: number) => { const b = Buffer.alloc(samples * 2); for (let i = 0; i < samples; i++) b.writeInt16LE(Math.round(8000 * Math.sin(i / 10)), i * 2); return b; };
@@ -114,6 +114,16 @@ describe("natural voice for the IVR", () => {
     expect(await voiceUrl(["Broken"], { env: ENV, clips, speak: async () => { throw new Error("boom"); } })).toBeNull();
     await new Promise((r) => setTimeout(r, 250)); // the slow one finished in the background
     expect(await clips.has(clipKey("Slow", ENV))).toBe(true);
+  });
+
+  it("clipsReady only checks; prepareLater makes them in the background (for the next call)", async () => {
+    const clips = memoryClips();
+    expect(await clipsReady(["Hello Tapovan!"], { env: ENV, clips })).toBe(false);
+    expect(clips.map.size).toBe(0); // checking makes nothing
+    await prepareLater(["Hello Tapovan!"], { env: ENV, clips, speak: async () => clip() });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(await clipsReady(["Hello Tapovan!"], { env: ENV, clips })).toBe(true);
+    expect(await clipsReady(["Hello Tapovan!"], { env: { ...ENV, EXOTEL_NATURAL_VOICE: "off" }, clips })).toBe(false);
   });
 
   it("serves nothing for unknown or malformed names", async () => {

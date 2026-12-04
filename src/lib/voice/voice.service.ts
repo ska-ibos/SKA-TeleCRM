@@ -102,6 +102,37 @@ export async function makeClips(clips: ClipStore, texts: string[], opts: { limit
 }
 
 /**
+ * Keep making clips after the response was sent (2026-12-04). On Vercel a function stops when
+ * it has answered, so a clip still being made when Exotel got its answer was lost and the same
+ * caller fell back to Exotel's voice every time. Next's after() keeps it running; outside a
+ * request (tests, jobs) the promise simply continues.
+ */
+export function finishLater(work: Promise<unknown>) {
+  const done = work.catch(() => undefined);
+  void import("next/server").then(({ after }) => { try { after(() => done); } catch { /* not in a request */ } }).catch(() => undefined);
+}
+
+/** True when every sentence already has a clip (no making). */
+export async function clipsReady(parts: string[], opts: { clips?: ClipStore; env?: Record<string, string | undefined> } = {}): Promise<boolean> {
+  const env = opts.env ?? process.env;
+  if (voiceMode(env) !== "on") return false;
+  try {
+    const clips = opts.clips ?? await storageClips();
+    return (await Promise.all(parts.map((t) => t.trim()).filter(Boolean).map((t) => clips.has(clipKey(t, env))))).every(Boolean);
+  } catch { return false; }
+}
+
+/** Make these clips in the background (for the next call). */
+export async function prepareLater(texts: string[], opts: { clips?: ClipStore; env?: Record<string, string | undefined>; speak?: (t: string) => Promise<Buffer> } = {}) {
+  const env = opts.env ?? process.env;
+  if (voiceMode(env) === "off") return;
+  try {
+    const clips = opts.clips ?? await storageClips();
+    finishLater(makeClips(clips, texts, { env, speak: opts.speak }));
+  } catch { /* no storage: nothing to do */ }
+}
+
+/**
  * The audio address for a prompt made of `parts` (spoken one after another), or null when the
  * natural voice is off or a clip is not ready. Missing clips are made right away within
  * `budgetMs` (Exotel waits at most 5 s for the Gather answer); if that takes longer, this call
@@ -118,6 +149,7 @@ export async function voiceUrl(parts: string[], opts: { clips?: ClipStore; budge
     const missing = (await Promise.all(keys.map(async (k, i) => ((await clips.has(k)) ? null : texts[i])))).filter((t): t is string => !!t);
     if (missing.length) {
       const work = makeClips(clips, missing, { speak: opts.speak, env });
+      finishLater(work); // finished even after Exotel got its answer
       const done = await Promise.race([work.then((r) => r.made === missing.length), new Promise<false>((res) => setTimeout(() => res(false), opts.budgetMs ?? 2500))]);
       if (!done) return null; // keeps going in the background; the next call gets the clips
     }

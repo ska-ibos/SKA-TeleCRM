@@ -1,5 +1,5 @@
 import type { Store } from "../data/types";
-import type { Department, DepartmentMember, TeamMember } from "@/types";
+import type { Call, Client, Department, DepartmentMember, TeamMember } from "@/types";
 import { loadRoutingConfig } from "../routing/department.service";
 import { callLanguage, mainLanguage, otherLanguage, promptsFor, type CallLanguage } from "../constants";
 import { connectingPrompt, connectingTo, languageOffered, lastContactPrompt, menuPrompt, redirectPrompt, stickyPrompt, transferPrompt } from "../routing/routing.engine";
@@ -38,6 +38,13 @@ export async function voiceTexts(store: Store): Promise<string[]> {
       say.push(connectingPrompt(P.connecting, m) ?? "", redirectPrompt(P.redirecting, m.full_name) ?? "", connectingTo(m.full_name, lang), transferPrompt(m.full_name, lang));
     }
   }
+  // welcome by name for clients who called in the last 30 days (2026-12-04), in the main language
+  const since = new Date(Date.now() - 30 * 86_400_000).toISOString();
+  const recent = await store.list<Call>("calls", { eq: { direction: "inbound", is_simulated: false }, notNull: ["client_id"], gte: { started_at: since }, order: { column: "started_at", ascending: false }, limit: 500 });
+  const ids = [...new Set(recent.map((c) => c.client_id!))].slice(0, 200);
+  const clients = ids.length ? await store.list<Client>("clients", { in: { id: ids } }) : [];
+  const welcomeTpl = promptsFor(cfg.prompts, main).known_caller;
+  if (welcomeTpl?.trim()) for (const c of clients) out.push(welcomeTpl.replaceAll("{name}", c.name));
   const sentences = say.flatMap((t) => splitSentences(speakable(t?.trim() ?? "")));
   return [...new Set([...out.map((t) => speakable(t?.trim() ?? "")), ...sentences].filter(Boolean))];
 }

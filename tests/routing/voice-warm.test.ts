@@ -20,6 +20,14 @@ describe("natural voice warm-up (2026-12-02)", () => {
     expect(texts).toContain("We are connecting you to Hiren.");
     expect(texts.some((x) => /^Single Key Advisory ko call karne ke liye dhanyavaad/.test(x))).toBe(true);
   });
+  it("prepares the welcome by name for clients who called in the last 30 days", async () => {
+    const t = await setup();
+    const now = new Date();
+    await t.store.insert("calls", { direction: "inbound", client_id: t.client.id, from_number: t.phone, to_number: "+911234567890", status: "completed", is_simulated: false, provider: "exotel", started_at: new Date(now.getTime() - 86_400_000).toISOString() });
+    const texts = await voiceTexts(t.store);
+    expect(texts).toContain("Namaste Rahul Client ji!");
+  });
+
   it("makes a few clips per run", async () => {
     const t = await setup();
     const clips = memoryClips();
