@@ -118,6 +118,25 @@ describe("sticky agent offered before the menu (2026-12-02)", () => {
     expect((await E.startInbound(t.ctx(at(MON_11AM, 3)), { from: t.phone })).prompt).not.toMatch(OFFER);
   });
 
+  it("a slow database never delays the start of a call: no offer on that call instead (2026-12-04)", async () => {
+    const t = await setup();
+    await makeSticky(t, "Hiren");
+    const list = t.store.list.bind(t.store);
+    // every calls lookup takes 3 s, like the slow database that dropped calls
+    t.store.list = (async (table: string, q?: unknown) => {
+      if (table === "calls") await new Promise((r) => setTimeout(r, 3000));
+      return list(table as never, q as never);
+    }) as typeof t.store.list;
+    const started = Date.now();
+    const s = await E.startInbound(t.ctx(at(MON_11AM, 2)), { from: t.phone });
+    expect(Date.now() - started).toBeLessThan(E.OFFER_BUDGET_MS + 800);
+    expect(s.prompt).not.toMatch(OFFER);
+    await new Promise((r) => setTimeout(r, 3500)); // the late lookup finishes...
+    t.store.list = list;
+    const session = (await t.store.list<CallSession>("call_sessions", { eq: { call_id: s.callId } }))[0];
+    expect(session.context.lastOffer).toBeFalsy(); // ...and changes nothing
+  }, 10_000);
+
   it("Settings: the message needs {name}, may be empty to turn it off, and allows nothing else", () => {
     const ok = (last_contact: string) => routingConfigSchema.safeParse({ ...DEFAULT_ROUTING_CONFIG, prompts: { ...DEFAULT_ROUTING_CONFIG.prompts, last_contact } }).success;
     expect(ok("You spoke with {name}. Press 1.")).toBe(true);

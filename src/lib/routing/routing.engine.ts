@@ -211,7 +211,16 @@ export async function startInbound(ctx: EngineCtx, p: { from: string; providerCa
     state: afterHours ? "voicemail" : "greeting",
     context: { trail: [who, afterHours ? "After hours -> after-hours message + voicemail" : "Greeting played"], ...(candidates.length > 1 && { candidateClientIds: candidates }) },
   });
-  if (!afterHours) await offerLastContact(ctx, call, cfg).catch(() => undefined); // never blocks the call
+  // the offer must never make Exotel's first step slow (2026-12-04: a slow database pushed it past
+  // Exotel's ~5 s limit and calls dropped): at most OFFER_BUDGET_MS, else no offer on this call
+  if (!afterHours) {
+    const gate = { open: true };
+    await Promise.race([
+      offerLastContact(ctx, call, cfg, gate).catch(() => undefined),
+      new Promise<void>((res) => setTimeout(res, OFFER_BUDGET_MS)),
+    ]);
+    gate.open = false; // a late lookup must not change the call any more
+  }
   if (afterHours) {
     await createCallbackReminder(ctx.store, call, { now: ctx.now, officeHours: cfg.office_hours, source: "after_hours" });
   }
@@ -241,7 +250,10 @@ async function resumeExisting(ctx: EngineCtx, call: Call): Promise<RouteStep> {
  * with Harsh. Press 1 to talk to Harsh, press 2 for the other options" (2026-12-02). Only when the
  * message is set (Settings -> IVR messages) and the person can be rung (live: has a mobile number).
  */
-async function offerLastContact(ctx: EngineCtx, call: Call, cfg: Awaited<ReturnType<typeof loadRoutingConfig>>) {
+/** How long the start of a call may spend finding whom to offer (2026-12-04). */
+export const OFFER_BUDGET_MS = 1500;
+
+async function offerLastContact(ctx: EngineCtx, call: Call, cfg: Awaited<ReturnType<typeof loadRoutingConfig>>, gate: { open: boolean } = { open: true }) {
   if (!promptsFor(cfg.prompts, mainLanguage(cfg.prompts)).last_contact?.trim()) return;
   // the caller's sticky agent (2026-12-02: the same person the Sticky Clients page shows);
   // with sticky agents in several departments, the one who spoke with them most recently
@@ -253,7 +265,7 @@ async function offerLastContact(ctx: EngineCtx, call: Call, cfg: Awaited<ReturnT
     const agent = await agentOf(ctx, r.agent_id);
     if (!agent || unreachable(ctx, agent)) continue;
     const l = await load(ctx, call.id);
-    if (l.session.state !== "greeting") return;
+    if (l.session.state !== "greeting" || !gate.open) return;
     await save(ctx, l, {}, { context: { lastOffer: { agentId: agent.id, departmentId: r.department_id } } },
       `Offered sticky agent ${agent.full_name} (${r.department}, until ${r.expires_at.slice(0, 10)})`);
     return;
@@ -264,7 +276,7 @@ async function offerLastContact(ctx: EngineCtx, call: Call, cfg: Awaited<ReturnT
   });
   if (!hit || unreachable(ctx, hit.agent)) return;
   const l = await load(ctx, call.id);
-  if (l.session.state !== "greeting") return;
+  if (l.session.state !== "greeting" || !gate.open) return;
   await save(ctx, l, {}, { context: { lastOffer: { agentId: hit.agent.id, departmentId: null } } },
     `Offered last contact ${hit.agent.full_name} (${hit.at.slice(0, 10)})`);
 }
