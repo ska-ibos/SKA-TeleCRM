@@ -1,6 +1,8 @@
 # Natural IVR voice (2026-12-02)
 
-> **Status 2026-12-04: OFF.** After a test call the user chose Exotel's own voice for the whole call (one voice from start to end), so `EXOTEL_NATURAL_VOICE=off` in Vercel. Nothing else changed; set it to `on` and redeploy to use the Gemini voice again (the Greeting-applet messages would still be in Exotel's voice).
+> **Status 2026-12-04 (later): ON for the whole call.** The office wants a voice other than Exotel's for the entire call. Exotel's Greeting applet can only read text or play a fixed file, so every Greeting in flow 1374245 that read `/api/exotel/flow/prompt` is replaced by a **Gather used as a player** with the URL `/api/exotel/flow/say`: `Flow.say` returns the same words as `prompt`, as audio (one clip per sentence, `splitSentences`), `max_input_digits` 1, `input_timeout` 1, `repeat_menu` 0, and all three Gather exits continue to what followed the Greeting. The warm-up job also prepares those sentences for every person (connecting, not available, transfer) plus hold, voicemail, after hours and goodbye. `EXOTEL_MENU_VIA_GREETING=off` (the menu is a Gather again, so keys work while it plays). **Gemini billing is needed**: the free allowance makes only ~10-15 clips a day and a call needs ~150 different sentences; until they exist those parts fall back to Exotel's voice.
+>
+> Earlier status 2026-12-04: OFF. After a test call the user chose Exotel's own voice for the whole call (one voice from start to end), so `EXOTEL_NATURAL_VOICE=off` in Vercel. Nothing else changed; set it to `on` and redeploy to use the Gemini voice again (the Greeting-applet messages would still be in Exotel's voice).
 
 Callers used to hear Exotel's robotic text-to-speech. TeleCRM now makes the audio itself with
 **Gemini text-to-speech** (a warm female voice, "Sulafat") and gives Exotel a WAV file to play.

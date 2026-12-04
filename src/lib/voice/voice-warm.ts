@@ -2,7 +2,9 @@ import type { Store } from "../data/types";
 import type { Department, DepartmentMember, TeamMember } from "@/types";
 import { loadRoutingConfig } from "../routing/department.service";
 import { callLanguage, mainLanguage, otherLanguage, promptsFor, type CallLanguage } from "../constants";
-import { languageOffered, lastContactPrompt, menuPrompt, stickyPrompt } from "../routing/routing.engine";
+import { connectingPrompt, connectingTo, languageOffered, lastContactPrompt, menuPrompt, redirectPrompt, stickyPrompt, transferPrompt } from "../routing/routing.engine";
+import { fillOfficeHours } from "../utils/office-hours-text";
+import { goodbyeText, splitSentences } from "../telephony/exotel.flow";
 import { speakable } from "../utils/speech";
 import { makeClips, storageClips, voiceMode, type ClipStore } from "./voice.service";
 
@@ -23,16 +25,21 @@ export async function voiceTexts(store: Store): Promise<string[]> {
   ]);
   const people = team.filter((m) => m.phone);
   const out: string[] = [menuPrompt(cfg.prompts, undefined)];
+  // the Greeting messages, said by the "say" step one sentence per clip (2026-12-04)
+  const say: string[] = [];
   for (const lang of langs) {
     const P = promptsFor(cfg.prompts, callLanguage(cfg.prompts, lang));
     const chosen = lang === main ? undefined : lang;
     out.push(P.recording_notice, P.reprompt, menuPrompt(cfg.prompts, lang));
+    say.push(P.hold, P.voicemail, fillOfficeHours(P.after_hours, cfg.office_hours, lang), goodbyeText(lang));
     for (const m of people) {
       if (P.last_contact?.trim()) out.push(lastContactPrompt(cfg.prompts, chosen, m.full_name));
       for (const d of depts) if (links.some((l) => l.department_id === d.id && l.team_member_id === m.id)) out.push(stickyPrompt(P.sticky_offer, m.full_name, d.name));
+      say.push(connectingPrompt(P.connecting, m) ?? "", redirectPrompt(P.redirecting, m.full_name) ?? "", connectingTo(m.full_name, lang), transferPrompt(m.full_name, lang));
     }
   }
-  return [...new Set(out.map((t) => speakable(t?.trim() ?? "")).filter(Boolean))];
+  const sentences = say.flatMap((t) => splitSentences(speakable(t?.trim() ?? "")));
+  return [...new Set([...out.map((t) => speakable(t?.trim() ?? "")), ...sentences].filter(Boolean))];
 }
 
 /** One warm-up run (background job): makes up to `limit` missing clips. */

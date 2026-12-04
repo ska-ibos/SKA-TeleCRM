@@ -359,6 +359,26 @@ describe("menu as a message (2026-12-04)", () => {
   });
 });
 
+describe("say: Greeting words in the natural voice (2026-12-04)", () => {
+  it("plays the connecting message sentence by sentence, once, and continues", async () => {
+    const t = await setupLive();
+    await t.store.update("team_members", t.member("Jinofer").id, { extension: "13" });
+    const s = t.sid();
+    await Flow.start(t.ctx(MON_11AM), t.q(s));
+    await Flow.input(t.ctx(MON_11AM), t.q(s, { digits: "1" })); // CRM desk -> ringing Jinofer
+    const asked: string[][] = [];
+    const r = await Flow.say(t.ctx(MON_11AM), t.q(s), { voice: async (parts) => { asked.push(parts); return "https://x.example/api/exotel/voice/a.wav"; } });
+    expect(asked[0]).toEqual(["Aapko Jinofer se connect kiya ja raha hai.", "Agli baar seedha Jinofer se baat karne ke liye extension 1 3 ke baad hash dabaiye."]);
+    expect(r).toMatchObject({ gather_prompt: { audio_url: "https://x.example/api/exotel/voice/a.wav" }, max_input_digits: 1, input_timeout: 1, repeat_menu: 0 });
+    const fallback = await Flow.say(t.ctx(MON_11AM), t.q(s), { voice: async () => null });
+    expect(fallback.gather_prompt.text).toMatch(/^Aapko Jinofer se connect/);
+  });
+  it("splits sentences", () => {
+    expect(Flow.splitSentences("One. Two? Three! Four")).toEqual(["One.", "Two?", "Three!", "Four"]);
+    expect(Flow.splitSentences("  ")).toEqual([]);
+  });
+});
+
 describe("natural voice in the Gather (2026-12-02)", () => {
   it("plays the WAV when every sentence is ready, else Exotel reads the text", async () => {
     const t = await setupLive();
@@ -408,12 +428,13 @@ describe("Exotel click-to-call status callbacks", () => {
     expect(done.status).toBe("completed");
     expect(done.duration_sec).toBeGreaterThan(0);
 
-    // client calls back: an outgoing call makes no sticky agent, so the menu plays; key 2 -> Shruti
+    // client calls back: offered Shruti (last spoke with, no sticky agent); 2 = the menu, then key 2 -> Shruti
     const s = t.sid();
     await Flow.start(t.ctx(at(MON_11AM, 2)), t.q(s));
-    const menu = await Flow.gather(t.ctx(at(MON_11AM, 2)), t.q(s));
-    expect(menu.gather_prompt.text).not.toContain("Pichhli baar");
-    expect(menu.max_input_digits).toBeGreaterThan(1);
+    const offer = await Flow.gather(t.ctx(at(MON_11AM, 2)), t.q(s));
+    expect(offer.gather_prompt.text).toContain("Pichhli baar aapki baat Shruti se hui thi");
+    expect(offer.max_input_digits).toBe(1);
+    expect((await Flow.input(t.ctx(at(MON_11AM, 2)), t.q(s, { digits: "2" }))).select).toBe("menu");
     await Flow.input(t.ctx(at(MON_11AM, 2)), t.q(s, { digits: "2" }));
     expect((await Flow.connect(t.ctx(at(MON_11AM, 2)), t.q(s))).destination.numbers).toEqual([PHONES.Shruti]);
   });

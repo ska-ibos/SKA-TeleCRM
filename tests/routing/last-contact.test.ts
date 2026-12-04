@@ -40,15 +40,27 @@ describe("sticky agent offered before the menu (2026-12-02)", () => {
     expect((await t.store.get<Call>("calls", s.callId))?.department_id).toBe(gst.id);
   });
 
-  it("only sticky agents: an answered outgoing call or an extension call is not offered", async () => {
+  it("without a sticky agent, offers the last person they spoke with (either direction, 2026-12-04)", async () => {
     const t = await setup();
     await E.placeOutbound(t.ctx(MON_11AM), { agentId: t.member("Shruti").id, to: t.phone, result: "answered" });
+    const s1 = await E.startInbound(t.ctx(at(MON_11AM, 1)), { from: t.phone });
+    expect(s1.prompt).toContain("baat Shruti se");
+    expect(s1.trail.join(" | ")).toContain("Offered last contact Shruti");
+    // a newer conversation (extension call answered by Komal) wins
     await t.store.update("team_members", t.member("Komal").id, { extension: "205" });
-    const x = await E.startInbound(t.ctx(at(MON_11AM, 0.5)), { from: t.phone });
-    await E.handleInput(t.ctx(at(MON_11AM, 0.5)), x.callId, "205");
-    await E.handleDialResult(t.ctx(at(MON_11AM, 0.5)), x.callId, "answered");
-    await E.hangup(t.ctx(at(MON_11AM, 0.6)), x.callId);
-    expect((await E.startInbound(t.ctx(at(MON_11AM, 2)), { from: t.phone })).prompt).not.toMatch(OFFER);
+    const x = await E.startInbound(t.ctx(at(MON_11AM, 1.5)), { from: t.phone });
+    await E.handleInput(t.ctx(at(MON_11AM, 1.5)), x.callId, "2"); // menu
+    await E.handleInput(t.ctx(at(MON_11AM, 1.5)), x.callId, "205");
+    await E.handleDialResult(t.ctx(at(MON_11AM, 1.5)), x.callId, "answered");
+    await E.hangup(t.ctx(at(MON_11AM, 1.6)), x.callId);
+    expect((await E.startInbound(t.ctx(at(MON_11AM, 2)), { from: t.phone })).prompt).toContain("baat Komal se");
+  });
+
+  it("a sticky agent beats a newer conversation with someone else", async () => {
+    const t = await setup();
+    await makeSticky(t, "Hiren");
+    await E.placeOutbound(t.ctx(at(MON_11AM, 1)), { agentId: t.member("Shruti").id, to: t.phone, result: "answered" });
+    expect((await E.startInbound(t.ctx(at(MON_11AM, 2)), { from: t.phone })).prompt).toContain("baat Hiren se");
   });
 
   it("with sticky agents in two departments, the most recent one is offered", async () => {
@@ -95,10 +107,10 @@ describe("sticky agent offered before the menu (2026-12-02)", () => {
     expect(r.reason).toContain("last-contact offer");
   });
 
-  it("not offered after the sticky days, for an inactive person, or when the message is empty", async () => {
+  it("not offered after 30 days, for an inactive person, or when the message is empty", async () => {
     const t = await setup();
     await makeSticky(t, "Hiren");
-    expect((await E.startInbound(t.ctx(at(MON_11AM, 24 * 30)), { from: t.phone })).prompt).not.toMatch(OFFER);
+    expect((await E.startInbound(t.ctx(at(MON_11AM, 24 * 31)), { from: t.phone })).prompt).not.toMatch(OFFER); // past 30 days
     await t.store.update("team_members", t.member("Hiren").id, { is_active: false });
     expect((await E.startInbound(t.ctx(at(MON_11AM, 2)), { from: t.phone })).prompt).not.toMatch(OFFER);
     await t.store.update("team_members", t.member("Hiren").id, { is_active: true });

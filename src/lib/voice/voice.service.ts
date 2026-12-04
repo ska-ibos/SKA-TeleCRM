@@ -67,7 +67,7 @@ export function clipKey(text: string, env: Record<string, string | undefined> = 
   const voice = ttsConfig(env)?.voice ?? "";
   return createHash("sha256").update(`v2|${voice}|${text.replace(/\s+/g, " ").trim()}`).digest("hex").slice(0, 20);
 }
-export const CLIP_FILE = /^([a-f0-9]{20})(-[a-f0-9]{20}){0,7}\.wav$/;
+export const CLIP_FILE = /^([a-f0-9]{20})(-[a-f0-9]{20}){0,23}\.wav$/;
 
 /** Make the clips that are missing (at most `limit`), one at a time. */
 export async function makeClips(clips: ClipStore, texts: string[], opts: { limit?: number; speak?: (t: string) => Promise<Buffer>; env?: Record<string, string | undefined> } = {}) {
@@ -93,7 +93,7 @@ export async function voiceUrl(parts: string[], opts: { clips?: ClipStore; budge
   const env = opts.env ?? process.env;
   if (voiceMode(env) !== "on") return null;
   const texts = parts.map((p) => p.trim()).filter(Boolean);
-  if (!texts.length || texts.length > 8) return null;
+  if (!texts.length || texts.length > 24) return null;
   try {
     const clips = opts.clips ?? await storageClips();
     const keys = texts.map((t) => clipKey(t, env));

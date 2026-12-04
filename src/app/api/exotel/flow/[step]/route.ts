@@ -21,7 +21,7 @@ import { speakable } from "@/lib/utils/speech";
  * Every URL carries ?token=<TELEPHONY_WEBHOOK_SECRET>. Exotel waits at most 5 s for
  * Gather/Connect, so these handlers do no work beyond the routing decision.
  */
-const STEPS = ["start", "gather", "input", "noinput", "prompt", "connect", "end", "voicemail", "redial"] as const;
+const STEPS = ["start", "gather", "input", "noinput", "prompt", "say", "connect", "end", "voicemail", "redial"] as const;
 type Step = (typeof STEPS)[number];
 type Ctx = { params: Promise<{ step: string }> };
 
@@ -73,6 +73,8 @@ const handle = api<Ctx>(async (req, routeCtx) => {
           return { result: text(JSON.stringify({ select: r.select })) };
         }
         case "gather": return { result: json(await Flow.gather(ctx, p)) };
+        // the Greeting's words in the natural voice, played by a Gather (2026-12-04)
+        case "say": return { result: json(await Flow.say(ctx, p)) };
         case "connect": return { result: json(await Flow.connect(ctx, p)) };
         case "prompt": return { result: text(speakable(await Flow.prompt(ctx, p))) };
         // 200 = ring the next person; anything else = done (the Passthru's other exit hangs up)
@@ -94,6 +96,6 @@ export const POST = handle;
 export const HEAD = api<Ctx>(async (req, routeCtx) => {
   assertWebhook(req);
   const step = await stepOf(routeCtx);
-  const type = step === "gather" || step === "connect" ? "application/json" : "text/plain; charset=utf-8";
+  const type = step === "gather" || step === "say" || step === "connect" ? "application/json" : "text/plain; charset=utf-8";
   return new Response(null, { headers: { "content-type": type, "cache-control": "no-store" } });
 }, { limit: 1200 });

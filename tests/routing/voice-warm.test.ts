@@ -15,6 +15,10 @@ describe("natural voice warm-up (2026-12-02)", () => {
     expect(texts.some((x) => x.includes("Hiren") && x.includes("GST"))).toBe(true); // sticky offer per department
     expect(texts.some((x) => x.includes("Komal"))).toBe(false); // no mobile: never rung, so never offered
     expect(texts.join(" ")).toContain("M I S");
+    // the say-step sentences for each person with a mobile
+    expect(texts).toContain("Hiren abhi uplabdh nahi hain, isliye aapki call hamari team ko transfer ki ja rahi hai.");
+    expect(texts).toContain("We are connecting you to Hiren.");
+    expect(texts.some((x) => /^Single Key Advisory ko call karne ke liye dhanyavaad/.test(x))).toBe(true);
   });
   it("makes a few clips per run", async () => {
     const t = await setup();

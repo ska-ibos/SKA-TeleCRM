@@ -13,6 +13,10 @@ import { findAgentByExtension, looksLikeExtension } from "./extension.service";
 import { findStickyAgent } from "./sticky-agent.service";
 import { findLatestOutboundAgent } from "./missed-call.service";
 import { stickyMap } from "../services/sticky-map.service";
+import { findLastContact } from "./last-contact.service";
+
+/** Without a sticky agent, the "you last spoke with …" offer names whoever spoke with the caller in this many days (2026-12-04). */
+export const LAST_CONTACT_DAYS = 30;
 import { createCallbackReminder, pickCrmDesk } from "./fallback.service";
 import { findClientByPhone, identifyCaller } from "../services/client.service";
 import { completeCallbackReminders } from "../services/reminder.service";
@@ -253,6 +257,15 @@ async function offerLastContact(ctx: EngineCtx, call: Call, cfg: Awaited<ReturnT
       `Offered sticky agent ${agent.full_name} (${r.department}, until ${r.expires_at.slice(0, 10)})`);
     return;
   }
+  // no sticky agent (2026-12-04): the person they last had a conversation with, either direction
+  const hit = await findLastContact(ctx.store, {
+    clientId: call.client_id, phone: call.from_number, now: ctx.now, days: LAST_CONTACT_DAYS, simulated: call.is_simulated, excludeCallId: call.id,
+  });
+  if (!hit || unreachable(ctx, hit.agent)) return;
+  const l = await load(ctx, call.id);
+  if (l.session.state !== "greeting") return;
+  await save(ctx, l, {}, { context: { lastOffer: { agentId: hit.agent.id, departmentId: null } } },
+    `Offered last contact ${hit.agent.full_name} (${hit.at.slice(0, 10)})`);
 }
 
 export async function handleInput(ctx: EngineCtx, callId: string, rawDigits: string): Promise<RouteStep> {

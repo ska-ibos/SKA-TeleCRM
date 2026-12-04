@@ -269,6 +269,24 @@ export async function prompt(ctx: EngineCtx, p: ExotelParams): Promise<string> {
   return "Please hold.";
 }
 
+/**
+ * A Greeting in the natural voice (2026-12-04): Exotel's Greeting applet can only read text (in
+ * Exotel's voice) or play a fixed file, so each Greeting in the flow is replaced by a Gather used
+ * as a player: it plays this prompt as audio (one clip per sentence) and every exit continues to
+ * what followed the Greeting. Waits 1 s for nothing and never repeats. Falls back to the text
+ * (Exotel's voice) when a clip isn't ready.
+ */
+export async function say(ctx: EngineCtx, p: ExotelParams, opts: { voice?: (parts: string[]) => Promise<string | null> } = {}): Promise<GatherResponse> {
+  const words = speakable(await prompt(ctx, p));
+  const sentences = splitSentences(words);
+  const voice = opts.voice ?? ((parts: string[]) => voiceUrl(parts));
+  const url = await voice(sentences);
+  const said = url ? { audio_url: url } : { text: words };
+  return { gather_prompt: said, max_input_digits: 1, finish_on_key: "", input_timeout: 1, repeat_menu: 0, repeat_gather_prompt: said };
+}
+/** "A. B? C" -> ["A.", "B?", "C"]: one clip per sentence, so clips are shared between prompts. */
+export const splitSentences = (s: string) => s.split(/(?<=[.!?।])\s+/).map((x) => x.trim()).filter(Boolean);
+
 /** Said when the agent hangs up first and nobody else is put through (2026-11-30). */
 export const goodbyeText = (lang: "hi" | "en") => lang === "hi"
   ? "Single Key Advisory ko call karne ke liye dhanyavaad."
