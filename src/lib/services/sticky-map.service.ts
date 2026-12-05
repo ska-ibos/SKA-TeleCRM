@@ -6,7 +6,7 @@ import { addDays } from "../utils/date";
 
 export interface StickyRow {
   client_id: string | null; client_name: string | null; phone: string;
-  department_id: string; department: string; ivr_key: number;
+  department_id: string; department: string; ivr_key: number | null;
   agent_id: string; agent: string; extension: string | null;
   answered_at: string; expires_at: string; call_id: string;
 }
@@ -60,7 +60,7 @@ export async function stickyMap(store: Store, p: { now: Date; simulated: boolean
   const nameOf = new Map(clients.map((c) => [c.id, c.name]));
   return rows
     .map((r) => ({ ...r, client_name: r.client_id ? nameOf.get(r.client_id) ?? null : null }))
-    .sort((a, b) => (a.client_name ?? a.phone).localeCompare(b.client_name ?? b.phone) || a.ivr_key - b.ivr_key);
+    .sort((a, b) => (a.client_name ?? a.phone).localeCompare(b.client_name ?? b.phone) || (a.ivr_key ?? 99) - (b.ivr_key ?? 99));
 }
 
 const STAFF = ["admin", "manager", "crm_desk"];

@@ -14,6 +14,7 @@ const UNIQUE: Partial<Record<TableName, Unique[]>> = {
     { cols: ["auth_user_id"] },
   ],
   departments: [{ cols: ["ivr_key"] }, { cols: ["name"] }],
+  ivr_options: [{ cols: ["digit"], where: (r) => r.is_active === true, message: "Two menu options use the same key" }],
   department_members: [{ cols: ["department_id", "team_member_id"] }],
   client_phone_numbers: [
     { cols: ["phone"], message: "This phone number is already registered to a client" },
@@ -42,6 +43,7 @@ const DEFAULTS: Partial<Record<TableName, Record<string, unknown>>> = {
   client_phone_numbers: { source: "telecrm" },
   webhook_events: { status: "processing", request_hash: null },
   call_assignments: { status: "open", done_at: null, note: null, done_seen_at: null },
+  ivr_options: { is_active: true, department_id: null, member_id: null, label_hi: null },
 };
 
 export function matches(row: Row, q: Query = {}): boolean {

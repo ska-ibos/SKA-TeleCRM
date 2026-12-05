@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useState } from "react";
 import { Pencil } from "lucide-react";
 import { Badge, Button, Card, ErrorBox, Field, Loading, Modal, statusTone, useToast } from "../common/ui";
@@ -38,12 +39,13 @@ export function DepartmentManager() {
   return (
     <>
       {!can("departments:write") && <p className="mb-4 rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-600">Only TeleCRM admins can rename departments or change who belongs to them. A member's departments can also be set on the Team page.</p>}
+      <p className="mb-4 rounded-xl bg-brand-50/70 px-3 py-2 text-xs text-brand-900">Add or remove departments and choose which key reaches each one on the <Link className="link" href="/ivr-menu">IVR Menu</Link> page.</p>
       <div className="stagger grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         {q.data?.map((d) => (
-          <Card key={d.id} className="card-lift" title={<span className="flex items-center gap-3"><span className="grid h-10 w-10 place-items-center rounded-xl bg-brand-900 font-display text-lg font-medium text-brass-300">{d.ivr_key}</span><span className="text-[15px]">{d.name}</span></span>}
+          <Card key={d.id} className="card-lift" title={<span className="flex items-center gap-3"><span className="grid h-10 w-10 place-items-center rounded-xl bg-brand-900 font-display text-lg font-medium text-brass-300">{d.ivr_key ?? "–"}</span><span className="text-[15px]">{d.name}</span></span>}
             actions={can("departments:write") && <Button size="sm" variant="ghost" onClick={() => open(d)} aria-label={`Edit ${d.name}`}><Pencil className="h-3 w-3" /></Button>}>
             <p className="mb-3 text-xs text-slate-500">
-              {d.kind === "crm" ? "Press 1 → CRM desk queue" : d.kind === "missed_call" ? "Press 2 → most recent outbound agent for the caller, else CRM desk" : `Press ${d.ivr_key} → sticky agent (3 days), else CRM desk`}
+              {!d.ivr_key ? "Not in the phone menu (set keys on the IVR Menu page)" : d.kind === "crm" ? `Press ${d.ivr_key} → CRM desk queue` : d.kind === "missed_call" ? `Press ${d.ivr_key} → most recent outbound agent for the caller, else CRM desk` : `Press ${d.ivr_key} → sticky agent, else CRM desk`}
             </p>
             {!d.is_active && <Badge tone="red" className="mb-2">Inactive — key treated as invalid</Badge>}
             <div className="flex flex-wrap gap-1.5">

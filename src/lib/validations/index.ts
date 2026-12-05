@@ -209,6 +209,9 @@ export const routingConfigSchema = z.object({
     language_option: z.string().trim().max(200, "Must be at most 200 characters")
       .refine((v) => !/[{}]/.test(v), "No {placeholders} here")
       .default(DEFAULT_LANGUAGE_OPTION),
+    // kept when Settings saves (written on the IVR Menu page, 2026-12-05)
+    menu_intro: z.string().trim().max(500).optional(),
+    menu_intro_en: z.string().trim().max(500).optional(),
   }).superRefine((p, ctx) => {
     if (p.language_option && !p.language_option.includes("0")) {
       ctx.addIssue({ code: "custom", path: ["language_option"], message: "Tell callers to press 0 (the language key)" });
@@ -270,3 +273,30 @@ export const stickyQuerySchema = z.object({
   mine: z.literal("1").optional(),
   all: z.literal("1").optional(),
 }).refine((q) => [q.client, q.member, q.mine, q.all].filter(Boolean).length === 1, "Give exactly one of client, member, mine or all");
+
+/** IVR Menu page (2026-12-05): the menu's start and its options, keys 1-9 each used once. */
+export const ivrOptionSchema = z.object({
+  digit: z.number().int().min(1, "Keys are 1 to 9").max(9, "Keys are 1 to 9"),
+  action: z.enum(["crm", "missed_call", "department", "member", "voicemail"], { error: "Choose what the key does" }),
+  department_id: uuid.nullable().default(null),
+  member_id: uuid.nullable().default(null),
+  label: trimmed(2, 60, "Spoken name").refine((v) => !/[{}]/.test(v), "No {placeholders} here"),
+  label_hi: z.string().trim().max(60, "Must be at most 60 characters").refine((v) => !/[{}]/.test(v), "No {placeholders} here").nullable().default(null)
+    .transform((v) => v || null),
+}).superRefine((o, ctx) => {
+  if (o.action === "department" && !o.department_id) ctx.addIssue({ code: "custom", path: ["department_id"], message: "Choose the department" });
+  if (o.action === "member" && !o.member_id) ctx.addIssue({ code: "custom", path: ["member_id"], message: "Choose the person" });
+});
+export const ivrMenuSchema = z.object({
+  intro_en: trimmed(10, 400, "English start of the menu"),
+  intro_hi: trimmed(10, 400, "Hindi start of the menu"),
+  options: z.array(ivrOptionSchema).min(1, "Add at least one option").max(9, "At most 9 options (keys 1 to 9)"),
+}).superRefine((m, ctx) => {
+  const seen = new Set<number>();
+  m.options.forEach((o, i) => {
+    if (seen.has(o.digit)) ctx.addIssue({ code: "custom", path: ["options", i, "digit"], message: `Key ${o.digit} is used twice` });
+    seen.add(o.digit);
+  });
+});
+/** A new department (2026-12-05): it has no menu key until the IVR menu points to it. */
+export const departmentCreateSchema = z.object({ name: trimmed(2, 60, "Department name"), description: optionalText(300) });

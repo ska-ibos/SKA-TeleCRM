@@ -3,7 +3,7 @@ export type TableName =
   | "team_members" | "departments" | "department_members" | "clients" | "client_phone_numbers"
   | "calls" | "call_sessions" | "call_transfers" | "notes" | "tags" | "client_tags" | "reminders"
   | "recordings" | "routing_config" | "audit_logs" | "webhook_events" | "provider_events" | "employees"
-  | "call_assignments";
+  | "call_assignments" | "ivr_options";
 
 export interface Query {
   eq?: Record<string, unknown>;

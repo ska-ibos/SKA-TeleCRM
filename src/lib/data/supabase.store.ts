@@ -30,6 +30,7 @@ const MAP: Record<TableName, { read: string; write: string | null; pk?: string }
   provider_events:      { read: "tc_provider_events",        write: "tc_provider_events" },
   employees:            { read: "tc_employee_directory",     write: null },              // SKA OS employees
   call_assignments:     { read: "tc_call_assignments",       write: "tc_call_assignments" }, // 2026-11-30
+  ivr_options:          { read: "tc_ivr_options",            write: "tc_ivr_options" }, // 2026-12-05
 };
 
 const PAGE = 1000;       // PostgREST max rows per request
@@ -47,6 +48,7 @@ const UNIQUE_MESSAGES: Record<string, string> = {
   tc_client_phones_one_primary: "Another number was made primary at the same time. Please retry.",
   tc_call_transfers_one_inflight: "A transfer is already in progress for this call",
   tc_departments_tenant_id_ivr_key_key: "This IVR key is already used",
+  tc_ivr_options_one_per_key: "Two menu options use the same key",
   tc_departments_name_uq: "A department with this name already exists",
   tc_tags_name_uq: "A tag with this name already exists",
   tc_client_tags_client_id_tag_id_key: "This tag is already on the client",
@@ -73,7 +75,7 @@ function mapError(e: PgError): never {
  * hangs up after ~5 s. These rarely change, so each server keeps them REF_TTL_MS; a write to the
  * table through this server clears them at once (others catch up within REF_TTL_MS).
  */
-export const REF_TABLES = new Set<TableName>(["team_members", "departments", "department_members"]);
+export const REF_TABLES = new Set<TableName>(["team_members", "departments", "department_members", "ivr_options"]);
 export const REF_TTL_MS = 20_000;
 const refCache = new Map<string, { at: number; rows: unknown[] }>();
 export function forgetRefCache(table?: TableName) {

@@ -28,6 +28,9 @@ export interface Prompts extends Record<PromptKey, string>, Record<`${PromptKey}
   main_language: CallLanguage;
   /** Spoken just before the menu, e.g. "Hindi mein baat karne ke liye 0 dabaiye." Empty = no language choice. */
   language_option: string;
+  /** The start of the menu before the options, written on the IVR Menu page (2026-12-05). */
+  menu_intro?: string;
+  menu_intro_en?: string;
 }
 /** The messages of one language. */
 export type PromptSet = Record<PromptKey, string>;

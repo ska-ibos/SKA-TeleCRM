@@ -6,6 +6,7 @@ import { Avatar, Badge, Skeleton, StatusDot, cx, statusTone } from "../common/ui
 import { Ext } from "../common/Ext";
 import { fmtDateTime, timeAgo } from "@/lib/utils/date";
 import type { CallerContext as Ctx } from "@/lib/services/context.service";
+import { deptLabel } from "@/lib/utils/dept-label";
 
 /**
  * Who is calling and who they dealt with (spec §8.8): tags, latest notes, current sticky agent
@@ -46,7 +47,7 @@ export function CallerContext({ callId, compact = false }: { callId: string; com
           <ul className="mt-2 space-y-1 border-t border-brand-100 pt-2">
             {d.stickies.map((s) => (
               <li key={s.department} className="flex flex-wrap items-center gap-x-1.5 text-xs">
-                <Badge tone="indigo">{s.ivr_key} · {s.department}</Badge><b className="font-semibold">{s.agent}</b><Ext value={s.extension} />
+                <Badge tone="indigo">{deptLabel({ ivr_key: s.ivr_key, name: s.department })}</Badge><b className="font-semibold">{s.agent}</b><Ext value={s.extension} />
                 <span className="text-slate-500">until {fmtDateTime(s.expires_at)}</span>
               </li>
             ))}

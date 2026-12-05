@@ -8,6 +8,7 @@ import { MasterDetail, useOpenItem } from "@/components/common/MasterDetail";
 import { Select } from "@/components/common/form";
 import type { EnrichedCall } from "@/lib/services/call.service";
 import type { Department, TeamMember } from "@/types";
+import { deptLabel } from "@/lib/utils/dept-label";
 
 export default function CallsPage() {
   const [f, setF] = useState({ direction: "", status: "", department: "", agent: "", q: "" });
@@ -38,7 +39,7 @@ export default function CallsPage() {
           <div className="grid grid-cols-2 gap-2">
           {sel("direction", "All directions", [["inbound", "Inbound"], ["outbound", "Outbound"]])}
           {sel("status", "All statuses", ["answered", "completed", "connecting", "missed", "voicemail", "no_answer", "busy", "failed", "in_ivr"].map((s) => [s, s.replace("_", " ")]))}
-          {sel("department", "All departments", (depts.data ?? []).map((d) => [d.id, `${d.ivr_key} · ${d.name}`]))}
+          {sel("department", "All departments", (depts.data ?? []).map((d) => [d.id, deptLabel(d)]))}
           {sel("agent", "All agents", (team.data ?? []).map((m) => [m.id, m.full_name]))}
           </div>
         </div>

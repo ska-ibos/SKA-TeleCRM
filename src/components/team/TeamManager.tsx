@@ -15,8 +15,9 @@ import { ROLE_LABELS } from "@/lib/constants";
 import { formatPhone } from "@/lib/utils/phone";
 import type { Department, EmployeeDirectoryEntry, TeamMember } from "@/types";
 import { MemberStickyClients } from "../sticky/StickyClients";
+import { deptLabel } from "@/lib/utils/dept-label";
 
-type Row = TeamMember & { departments: { id: string; name: string; ivr_key: number }[] };
+type Row = TeamMember & { departments: { id: string; name: string; ivr_key: number | null }[] };
 const STATUS_OPTS: Option[] = [{ value: "available", label: "Available" }, { value: "busy", label: "Busy" }, { value: "offline", label: "Offline" }];
 const ROLE_OPTS: Option[] = Object.entries(ROLE_LABELS).map(([value, label]) => ({ value, label }));
 const blank = { employee_id: "", full_name: "", email: "", phone: "", role: "agent", status: "offline", is_crm_desk: false, is_active: true };
@@ -183,7 +184,7 @@ export function TeamManager() {
         <dt className="text-slate-500">CRM desk</dt><dd>{opened.is_crm_desk ? "Yes, rung as the fallback" : "No"}</dd>
         <dt className="text-slate-500">Account</dt><dd>{opened.is_active ? (opened.employee_id ? "Active, linked to SKA OS" : "Active, not linked (cannot sign in)") : "Deactivated"}</dd>
         <dt className="text-slate-500">Departments</dt>
-        <dd><div className="flex flex-wrap gap-1">{opened.departments.length ? opened.departments.map((d) => <Badge key={d.id} tone="blue">{d.ivr_key} · {d.name}</Badge>) : "—"}</div></dd>
+        <dd><div className="flex flex-wrap gap-1">{opened.departments.length ? opened.departments.map((d) => <Badge key={d.id} tone="blue">{deptLabel(d)}</Badge>) : "—"}</div></dd>
       </dl>
       <MemberStickyClients key={`s-${opened.id}`} memberId={opened.id} />
       <MemberCalls key={opened.id} memberId={opened.id} />
@@ -221,7 +222,7 @@ export function TeamManager() {
             {depts.loading && !depts.data ? <p className="text-xs text-slate-500">Loading departments…</p> : (
               <MultiSelect value={deptIds} onChange={(ids) => { setDeptIds(ids); setErrors((e) => ({ ...e, department_ids: "" })); }} max={20}
                 invalid={!!errors.department_ids} aria-label="Departments" placeholder="Select a department to add…"
-                options={assignable.map((d) => ({ value: d.id, label: `${d.ivr_key} · ${d.name}${d.is_active ? "" : " (off)"}`, hint: d.kind === "crm" ? "CRM desk (key 1)" : `IVR key ${d.ivr_key}`, keywords: String(d.ivr_key) }))} />
+                options={assignable.map((d) => ({ value: d.id, label: `${deptLabel(d)}${d.is_active ? "" : " (off)"}`, hint: d.kind === "crm" ? "CRM desk (key 1)" : `IVR key ${d.ivr_key}`, keywords: String(d.ivr_key) }))} />
             )}
             {errors.department_ids && <p className="fade-in mt-1 text-xs text-rose-600">{errors.department_ids}</p>}
             {!v.is_active && deptIds.length > 0 && <p className="mt-1 text-xs text-amber-700">Inactive members stay listed in their departments but are never rung.</p>}

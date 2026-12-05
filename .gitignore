@@ -11,6 +11,7 @@ next-env.d.ts
 npm-debug.log*
 supabase/.temp/
 .next-check/
+.next-demo/
 
 .vercel
 .env*

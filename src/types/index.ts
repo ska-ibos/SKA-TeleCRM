@@ -18,8 +18,15 @@ export interface EmployeeDirectoryEntry {
   id: string; name: string; email: string | null; phone: string | null; status: string;
   auth_user_id: string | null; login_enabled: boolean; departments: string[]; team_member_id: string | null;
 }
+/** What a menu key does (IVR Menu page, 2026-12-05). */
+export type IvrAction = "crm" | "missed_call" | "department" | "member" | "voicemail";
+export interface IvrOption {
+  id: string; digit: number; action: IvrAction; department_id: string | null; member_id: string | null;
+  label: string; label_hi: string | null; is_active: boolean; created_at: string;
+}
 export interface Department {
-  id: string; ivr_key: number; name: string; kind: "crm" | "missed_call" | "department";
+  /** the menu key that reaches this department, kept in step with the IVR menu (null = not in the menu, 2026-12-05) */
+  id: string; ivr_key: number | null; name: string; kind: "crm" | "missed_call" | "department";
   description: string | null; is_active: boolean; created_at: string;
 }
 export interface DepartmentMember { id: string; department_id: string; team_member_id: string; created_at: string }

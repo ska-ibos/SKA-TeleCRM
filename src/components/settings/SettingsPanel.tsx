@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { History, MessageSquareText, Music, Server, SlidersHorizontal } from "lucide-react";
 import { apiFetch, ApiError, useApi } from "@/hooks/useApi";
@@ -133,7 +134,9 @@ export function SettingsPanel() {
               <div key={lang} className="rounded-2xl border border-slate-100 bg-slate-50/60 p-4">
                 <h3 className="text-sm font-semibold text-slate-800">{lang === "en" ? "English" : "Hindi"} messages {lang === cfg.prompts.main_language ? <Badge tone="green">main</Badge> : <span className="text-xs font-normal text-slate-500">· after the caller presses 0</span>}</h3>
                 <div className="mt-4 grid gap-4 lg:grid-cols-2">
-                  {PROMPT_KEYS.map((k) => { const key = lang === "en" ? (`${k}_en` as const) : k; return <PromptBox key={key} k={key} cfg={cfg} setCfg={setCfg} errors={errors} setErrors={setErrors} />; })}
+                  {/* the menu itself is written on the IVR Menu page (2026-12-05) */}
+                  <p className="rounded-xl bg-brand-50/70 px-3 py-2 text-xs text-brand-900 lg:col-span-2">The menu (&quot;For GST, press 6…&quot;) is set on the <Link className="link" href="/ivr-menu">IVR Menu</Link> page: keys, what each does and what callers hear.</p>
+                  {PROMPT_KEYS.filter((k) => k !== "greeting").map((k) => { const key = lang === "en" ? (`${k}_en` as const) : k; return <PromptBox key={key} k={key} cfg={cfg} setCfg={setCfg} errors={errors} setErrors={setErrors} />; })}
                 </div>
               </div>
             ))}

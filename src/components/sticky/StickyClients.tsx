@@ -13,6 +13,7 @@ import { formatPhone } from "@/lib/utils/phone";
 import { fmtDateTime, timeAgo } from "@/lib/utils/date";
 import type { StickyRow } from "@/lib/services/sticky-map.service";
 import type { TeamMember } from "@/types";
+import { deptLabel } from "@/lib/utils/dept-label";
 
 const STAFF = ["admin", "manager", "crm_desk"];
 const who = (r: StickyRow) => r.client_name ?? formatPhone(r.phone);
@@ -33,7 +34,7 @@ export function ClientStickyCard({ clientId }: { clientId: string }) {
                   <p className="flex flex-wrap items-center gap-x-1.5 font-semibold">{r.agent}<Ext value={r.extension} /></p>
                   <p className="text-xs text-slate-500">spoke {timeAgo(r.answered_at)} · until {fmtDateTime(r.expires_at)}</p>
                 </div>
-                <Badge tone="indigo">{r.ivr_key} · {r.department}</Badge>
+                <Badge tone="indigo">{deptLabel({ ivr_key: r.ivr_key, name: r.department })}</Badge>
               </li>
             ))}
           </ul>
@@ -54,7 +55,7 @@ export function MemberStickyClients({ memberId }: { memberId: string }) {
           {q.data.slice(0, 10).map((r) => (
             <li key={`${r.client_id ?? r.phone}-${r.department_id}`} className="flex items-center gap-3 px-3 py-2 text-sm">
               <span className="min-w-0 flex-1 truncate">{r.client_id ? <Link className="link font-semibold" href={`/clients/${r.client_id}`}>{who(r)}</Link> : <b className="font-semibold">{who(r)}</b>}</span>
-              <Badge tone="indigo">{r.ivr_key} · {r.department}</Badge>
+              <Badge tone="indigo">{deptLabel({ ivr_key: r.ivr_key, name: r.department })}</Badge>
               <span className="text-xs text-slate-500">until {fmtDateTime(r.expires_at)}</span>
             </li>
           ))}
@@ -112,7 +113,7 @@ export function StickyClientsPage() {
                       {r.client_id ? <Link className="link font-semibold" href={`/clients/${r.client_id}`}>{who(r)}</Link> : <b className="font-semibold">{who(r)}</b>}
                       {r.client_name && <span className="block font-mono text-xs text-slate-500">{formatPhone(r.phone)}</span>}
                     </td>
-                    <td className="whitespace-nowrap"><Badge tone="indigo">{r.ivr_key} · {r.department}</Badge></td>
+                    <td className="whitespace-nowrap"><Badge tone="indigo">{deptLabel({ ivr_key: r.ivr_key, name: r.department })}</Badge></td>
                     {showAgent && <td className="whitespace-nowrap">{r.agent}<Ext value={r.extension} /></td>}
                     <td className="whitespace-nowrap text-slate-600"><Link className="link" href={`/calls/${r.call_id}`}>{timeAgo(r.answered_at)}</Link></td>
                     <td className={cx("whitespace-nowrap text-slate-600")}>{fmtDateTime(r.expires_at)}</td>

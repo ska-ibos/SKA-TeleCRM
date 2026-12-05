@@ -14,6 +14,7 @@ import { findStickyAgent } from "./sticky-agent.service";
 import { findLatestOutboundAgent } from "./missed-call.service";
 import { stickyMap } from "../services/sticky-map.service";
 import { findLastContact } from "./last-contact.service";
+import { menuOptionFor } from "../services/ivr-menu.service";
 
 /** Without a sticky agent, the "you last spoke with …" offer names whoever spoke with the caller in this many days (2026-12-04). */
 export const LAST_CONTACT_DAYS = 30;
@@ -351,20 +352,32 @@ export async function handleInput(ctx: EngineCtx, callId: string, rawDigits: str
 
   if (/^[1-9]$/.test(digits)) {
     const key = Number(digits);
-    const dept = await getDepartmentByKey(ctx.store, key);
-    if (!dept) return invalidInput(ctx, l, cfg.max_reprompts, `Key ${key} is not mapped`);
-    await save(ctx, l, { department_id: dept.id }, {});
+    // what the key does comes from the IVR menu (IVR Menu page, 2026-12-05)
+    const opt = await menuOptionFor(ctx.store, key);
+    if (!opt) return invalidInput(ctx, l, cfg.max_reprompts, `Key ${key} is not mapped`);
+    if (opt.action === "voicemail") return toVoicemail(ctx, l, `Key ${key} (${opt.label}) -> voicemail`);
+    if (opt.action === "member") {
+      const person = await agentOf(ctx, opt.member_id);
+      if (!person) return invalidInput(ctx, l, cfg.max_reprompts, `Key ${key}: the person is no longer in the team`);
+      return dial(ctx, l, person, `Key ${key} (${opt.label}) -> ${person.full_name}`, "crm");
+    }
+    const depts = await ctx.store.list<Department>("departments");
+    const dept = opt.action === "department" ? depts.find((d) => d.id === opt.department_id && d.is_active)
+      : depts.find((d) => d.kind === opt.action);
+    if (opt.action === "department" && !dept) return invalidInput(ctx, l, cfg.max_reprompts, `Key ${key}: the department is no longer active`);
+    if (dept) await save(ctx, l, { department_id: dept.id }, {});
 
-    if (dept.kind === "crm") return routeToCrm(ctx, l, "Key 1 -> CRM desk");
+    if (opt.action === "crm") return routeToCrm(ctx, l, `Key ${key} -> CRM desk`);
 
-    if (dept.kind === "missed_call") {
+    if (opt.action === "missed_call") {
       const hit = await findLatestOutboundAgent(ctx.store, {
         clientId: l.call.client_id, phone: l.call.from_number, now: ctx.now, simulated: l.call.is_simulated,
         windowDays: cfg.missed_call_window_days,
       });
-      if (!hit) return routeToCrm(ctx, l, "Key 2 -> no outbound history, CRM desk");
-      return dial(ctx, l, hit.agent, `Key 2 -> latest outbound agent ${hit.agent.full_name}`, "crm");
+      if (!hit) return routeToCrm(ctx, l, `Key ${key} -> no outbound history, CRM desk`);
+      return dial(ctx, l, hit.agent, `Key ${key} -> latest outbound agent ${hit.agent.full_name}`, "crm");
     }
+    if (!dept) return invalidInput(ctx, l, cfg.max_reprompts, `Key ${key} is not mapped`);
 
     const sticky = await findStickyAgent(ctx.store, {
       clientId: l.call.client_id, phone: l.call.from_number, departmentId: dept.id,

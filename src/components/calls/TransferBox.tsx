@@ -1,4 +1,5 @@
 "use client";
+import { deptLabel } from "@/lib/utils/dept-label";
 import { useEffect, useState } from "react";
 import { ArrowRightLeft } from "lucide-react";
 import { Button, Card, Field, useToast } from "../common/ui";
@@ -9,7 +10,7 @@ import { canCallbackTransfer, currentAgentId, isOngoing } from "@/lib/routing/tr
 import type { getCallDetail } from "@/lib/services/call.service";
 import type { Department, DialResult, TeamMember } from "@/types";
 
-type MemberRow = TeamMember & { departments?: { id: string; name: string; ivr_key: number }[] };
+type MemberRow = TeamMember & { departments?: { id: string; name: string; ivr_key: number | null }[] };
 type Detail = Awaited<ReturnType<typeof getCallDetail>>;
 
 const RESULTS: Option[] = [{ value: "answered", label: "Answered" }, { value: "busy", label: "Busy" }, { value: "no_answer", label: "No answer" }];
@@ -48,7 +49,7 @@ export function TransferBox({ d, reload, title = true, compact = false, onDone }
     .sort((a, b) => Number(b.status === "available") - Number(a.status === "available") || a.full_name.localeCompare(b.full_name));
   const deptList = (depts.data ?? []).filter((x) => x.kind === "department");
   const agents: Option[] = agentChoices(available, dept).map((m) => ({ value: m.id, label: m.full_name, hint: [m.status, m.departments?.map((x) => x.name).join(", ")].filter(Boolean).join(" · ") }));
-  const deptOpts: Option[] = [{ value: "", label: "— none —" }, ...deptChoices(available, deptList, to).map((x) => ({ value: x.id, label: `${x.ivr_key} · ${x.name}` }))];
+  const deptOpts: Option[] = [{ value: "", label: "— none —" }, ...deptChoices(available, deptList, to).map((x) => ({ value: x.id, label: deptLabel(x) }))];
   const chooseAgent = (a: string) => { const r = pickAgent(available, deptList, a, dept); setTo(r.agent); setDept(r.dept); setToErr(""); };
   const chooseDept = (v: string) => { const r = pickDept(available, v, to); setTo(r.agent); setDept(r.dept); if (r.agent) setToErr(""); };
   const deptName = deptList.find((x) => x.id === dept)?.name;
