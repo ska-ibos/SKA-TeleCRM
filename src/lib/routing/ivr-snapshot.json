@@ -1,0 +1,31 @@
+{
+  "saved_at": "2026-12-05T05:00:00.000Z",
+  "prompts": {
+    "main_language": "en",
+    "language_option": "हिंदी में बात करने के लिए 0 दबाइए।",
+    "greeting": "सिंगल की एडवाइज़री में आपका स्वागत है। अगर आपको टीम मेंबर का एक्सटेंशन पता है, तो एक्सटेंशन नंबर के बाद हैश दबाइए। हमारी सी आर एम टीम के लिए 1 दबाइए। मिस्ड कॉल के लिए 2 दबाइए। एफ ए 360 के लिए 3 दबाइए। इंटरनल ऑडिट के लिए 4 दबाइए। एम आई एस के लिए 5 दबाइए। जी एस टी के लिए 6 दबाइए। इनकम टैक्स के लिए 7 दबाइए। अकाउंटिंग के लिए 8 दबाइए। आर ओ सी के लिए 9 दबाइए।",
+    "greeting_en": "Welcome to Single Key Advisory. If you know the extension of the team member you want, dial the extension followed by hash. For our CRM team, press 1. For a missed call, press 2. For FA 360, press 3. For Internal Audit, press 4. For MIS, press 5. For GST, press 6. For Income Tax, press 7. For Accounting, press 8. For ROC, press 9.",
+    "reprompt": "माफ़ कीजिए, हमें सही इनपुट नहीं मिला। कृपया दोबारा कोशिश करें।",
+    "reprompt_en": "Sorry, we did not get a valid input. Please try again.",
+    "hold": "हमारी टीम के सभी सदस्य अभी दूसरी कॉल पर हैं। कृपया लाइन पर बने रहिए, अगले उपलब्ध सदस्य से आपको जोड़ा जाएगा।",
+    "hold_en": "All our team members are on other calls right now. Please stay on the line, and we will connect you to the next available person.",
+    "voicemail": "अभी हमारी टीम व्यस्त है। बीप के बाद अपना संदेश छोड़िए, हम आपको जल्द ही कॉल करेंगे।",
+    "voicemail_en": "Our team is busy right now. We will call you back shortly.",
+    "connecting": "आपको {name} से कनेक्ट किया जा रहा है। अगली बार सीधे {name} से बात करने के लिए एक्सटेंशन {extension} के बाद हैश दबाइए।",
+    "connecting_en": "Connecting you to {name}. Next time, dial extension {extension} followed by hash to reach {name} directly.",
+    "after_hours": "सिंगल की एडवाइज़री को कॉल करने के लिए धन्यवाद। हमारा ऑफिस {days}, {opens} से {closes} तक खुला रहता है। हम अगले वर्किंग दिन आपको कॉल करेंगे।",
+    "after_hours_en": "Thank you for calling Single Key Advisory. Our office is open {days}, {opens} to {closes}. We will call you back on the next working day.",
+    "redirecting": "{name} अभी उपलब्ध नहीं हैं, इसलिए आपकी कॉल हमारी टीम को ट्रांसफ़र की जा रही है। कृपया लाइन पर बने रहिए।",
+    "redirecting_en": "{name} is not available right now, so your call is being redirected to our team. Please stay on the line.",
+    "known_caller": "नमस्ते {name} जी!",
+    "known_caller_en": "Hello {name}!",
+    "last_contact": "पिछली बार आपकी बात {name} से हुई थी। {name} से बात करने के लिए 1 दबाइए। बाकी विकल्पों के लिए 2 दबाइए।",
+    "last_contact_en": "You last spoke with {name}. To talk to {name} again, press 1. For all other options, press 2.",
+    "sticky_offer": "{department} के लिए आपकी पिछली बात {name} से हुई थी। {name} से बात करने के लिए 1 दबाइए, नहीं तो 2 दबाइए।",
+    "sticky_offer_en": "For {department}, you last spoke with {name}. Press 1 to talk to {name}, or press 2 for our CRM team.",
+    "recording_notice": "यह कॉल रिकॉर्ड की जा रही है।",
+    "recording_notice_en": "This call is being recorded."
+  },
+  "office_hours": { "end": "19:00", "days": [1, 2, 3, 4, 5, 6], "start": "10:00", "timezone": "Asia/Kolkata" },
+  "hold_queue": { "music": "default", "enabled": true, "music_url": "", "max_wait_sec": 30 }
+}

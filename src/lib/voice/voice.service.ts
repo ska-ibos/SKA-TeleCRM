@@ -261,6 +261,17 @@ export async function voiceUrl(parts: string[], opts: { clips?: ClipStore; budge
 const withTimeout = <T>(p: Promise<T>, ms: number) =>
   Promise.race([p, new Promise<never>((_, rej) => setTimeout(() => rej(new Error("timeout")), ms))]);
 
+/**
+ * The voice address of a prompt without any lookup (2026-12-05): for emergency answers when the
+ * database is too slow. Served by our route, which Vercel's CDN keeps, so it needs no database once
+ * fetched. Null when the natural voice is off.
+ */
+export function cachedVoiceUrl(parts: string[], env: Record<string, string | undefined> = process.env): string | null {
+  if (voiceMode(env) !== "on") return null;
+  const keys = parts.map((p) => p.trim()).filter(Boolean).map((t) => clipKey(t, env));
+  return keys.length ? `${baseUrl(env)}/api/exotel/voice/${keys.join("-")}.wav` : null;
+}
+
 /** The WAV for a /api/exotel/voice/<keys>.wav request, or null when a clip is missing. */
 export async function voiceFile(file: string, clips?: ClipStore): Promise<Buffer | null> {
   if (!CLIP_FILE.test(file)) return null;

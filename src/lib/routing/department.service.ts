@@ -1,6 +1,7 @@
 import type { Store } from "../data/types";
 import type { Department, DepartmentMember, TeamMember } from "@/types";
 import { DEFAULT_ROUTING_CONFIG, upgradePrompts, type RoutingConfig } from "../constants";
+import snapshot from "./ivr-snapshot.json";
 
 export async function getDepartmentByKey(store: Store, key: number) {
   const [d] = await store.list<Department>("departments", { eq: { ivr_key: key, is_active: true } });
@@ -34,8 +35,19 @@ export async function getCrmDeskMembers(store: Store): Promise<TeamMember[]> {
 export const CONFIG_TTL_MS = 30_000;
 let cached: { at: number; cfg: RoutingConfig } | null = null;
 export function forgetRoutingConfig() { cached = null; }
-/** The cached settings, or the defaults, without touching the database (for answers under time pressure). */
-export function peekRoutingConfig(): RoutingConfig { return structuredClone(cached?.cfg ?? (DEFAULT_ROUTING_CONFIG as RoutingConfig)); }
+/**
+ * The settings without touching the database (for answers under time pressure): this server's
+ * cached copy, else the snapshot saved in the app (ivr-snapshot.json, the office's real wording,
+ * 2026-12-05), never the built-in defaults alone.
+ */
+export function peekRoutingConfig(): RoutingConfig {
+  if (cached) return structuredClone(cached.cfg);
+  const cfg = structuredClone(DEFAULT_ROUTING_CONFIG) as RoutingConfig;
+  cfg.prompts = { ...cfg.prompts, ...(snapshot.prompts as Partial<RoutingConfig["prompts"]>) };
+  cfg.office_hours = { ...cfg.office_hours, ...(snapshot.office_hours as Partial<RoutingConfig["office_hours"]>) };
+  cfg.hold_queue = { ...cfg.hold_queue, ...(snapshot.hold_queue as Partial<RoutingConfig["hold_queue"]>) };
+  return cfg;
+}
 
 export async function loadRoutingConfig(store: Store): Promise<RoutingConfig> {
   const live = store.capabilities?.mode === "supabase";

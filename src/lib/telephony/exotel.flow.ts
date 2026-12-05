@@ -6,7 +6,7 @@ import { callLanguage, mainLanguage, promptsFor, type HoldQueue } from "../const
 import * as Engine from "../routing/routing.engine";
 import { holdToneUrl } from "./hold-tone";
 import { speakable } from "../utils/speech";
-import { clipsReady, prepareLater, voiceUrl } from "../voice/voice.service";
+import { cachedVoiceUrl, clipsReady, prepareLater, voiceUrl } from "../voice/voice.service";
 import { beepUrl, menuViaGreeting } from "./beep";
 import type { EngineCtx } from "../routing/routing.engine";
 
@@ -250,14 +250,25 @@ async function gatherParts(ctx: EngineCtx, p: ExotelParams): Promise<{ parts: st
  */
 export function fallbackGather(): GatherResponse {
   const cfg = peekRoutingConfig();
-  const text = speakable(Engine.menuPrompt(cfg.prompts, undefined));
-  return { gather_prompt: { text }, max_input_digits: GATHER.maxDigits, finish_on_key: "#", input_timeout: GATHER.inputTimeoutSec, repeat_menu: GATHER.repeatMenu, repeat_gather_prompt: { text } };
+  const P = promptsFor(cfg.prompts, mainLanguage(cfg.prompts));
+  const parts = [P.recording_notice, Engine.menuPrompt(cfg.prompts, undefined)].map((t) => speakable(t?.trim() ?? "")).filter(Boolean);
+  const repeat = [P.reprompt, Engine.menuOnly(cfg.prompts, undefined)].map((t) => speakable(t?.trim() ?? "")).filter(Boolean);
+  // the natural voice from Vercel's cache (no database), else the text (2026-12-05)
+  const a = cachedVoiceUrl(parts), b = cachedVoiceUrl(repeat);
+  return {
+    gather_prompt: a ? { audio_url: a } : { text: parts.join(" ") }, max_input_digits: GATHER.maxDigits, finish_on_key: "#",
+    input_timeout: GATHER.inputTimeoutSec, repeat_menu: GATHER.repeatMenu, repeat_gather_prompt: b ? { audio_url: b } : { text: repeat.join(" ") },
+  };
 }
+/** "Please stay on the line." in the call's main language (emergency answers, 2026-12-05). */
+export const stayOnTheLine = (lang: "hi" | "en") => (lang === "hi" ? "कृपया लाइन पर बने रहिए।" : "Please stay on the line.");
 
 /** What a message step answers when the database is too slow (2026-12-04): keep the caller on. */
 export function fallbackSay(): GatherResponse {
   const lang = mainLanguage(peekRoutingConfig().prompts);
-  const said = { text: lang === "hi" ? "कृपया लाइन पर बने रहिए।" : "Please stay on the line." };
+  const words = stayOnTheLine(lang);
+  const audio = cachedVoiceUrl([words]);
+  const said = audio ? { audio_url: audio } : { text: words };
   return { gather_prompt: said, max_input_digits: 1, finish_on_key: "", input_timeout: 1, repeat_menu: 0, repeat_gather_prompt: said };
 }
 

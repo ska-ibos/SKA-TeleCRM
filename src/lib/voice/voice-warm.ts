@@ -4,7 +4,7 @@ import { loadRoutingConfig } from "../routing/department.service";
 import { callLanguage, mainLanguage, otherLanguage, promptsFor, type CallLanguage } from "../constants";
 import { connectingPrompt, connectingTo, languageOffered, lastContactPrompt, menuOnly, menuPrompt, redirectAnnouncement, redirectPrompt, stickyPrompt, transferPrompt, whyPrompt } from "../routing/routing.engine";
 import { fillOfficeHours } from "../utils/office-hours-text";
-import { goodbyeText, splitSentences } from "../telephony/exotel.flow";
+import { goodbyeText, splitSentences, stayOnTheLine } from "../telephony/exotel.flow";
 import { speakable } from "../utils/speech";
 import { makeClips, prejoin, storageClips, voiceMode, type ClipStore } from "./voice.service";
 
@@ -31,7 +31,7 @@ export async function voiceTexts(store: Store): Promise<string[]> {
     const P = promptsFor(cfg.prompts, callLanguage(cfg.prompts, lang));
     const chosen = lang === main ? undefined : lang;
     out.push(P.recording_notice, P.reprompt, menuPrompt(cfg.prompts, lang), menuOnly(cfg.prompts, chosen));
-    say.push(P.hold, P.voicemail, fillOfficeHours(P.after_hours, cfg.office_hours, lang), goodbyeText(lang));
+    say.push(P.hold, P.voicemail, fillOfficeHours(P.after_hours, cfg.office_hours, lang), goodbyeText(lang), stayOnTheLine(lang));
     for (const m of people) {
       if (P.last_contact?.trim()) out.push(lastContactPrompt(cfg.prompts, chosen, m.full_name));
       for (const d of depts) if (links.some((l) => l.department_id === d.id && l.team_member_id === m.id)) out.push(stickyPrompt(P.sticky_offer, m.full_name, d.name));
@@ -68,7 +68,7 @@ export async function voicePrompts(store: Store): Promise<string[][]> {
     const menu = menuOnly(cfg.prompts, chosen);
     out.push([P.reprompt, menu]);
     if (!chosen) {
-      out.push([P.recording_notice, menuPrompt(cfg.prompts, undefined)]);
+      out.push([P.recording_notice, menuPrompt(cfg.prompts, undefined)]); // also the emergency menu (fallbackGather)
       if (P.last_contact?.trim()) for (const m of team) out.push([P.recording_notice, lastContactPrompt(cfg.prompts, undefined, m.full_name)]);
     }
   }

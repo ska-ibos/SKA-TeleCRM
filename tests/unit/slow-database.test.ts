@@ -105,3 +105,28 @@ describe("safe answers for every live step (2026-12-04)", () => {
     expect(ev.outcome).toBe("processed");
   }, 10_000);
 });
+
+describe("emergency answers sound like the real IVR (2026-12-05)", () => {
+  it("use the office's saved wording (snapshot), not the built-in defaults, on a server with no cache", async () => {
+    const { peekRoutingConfig } = await import("@/lib/routing/department.service");
+    const snapshot = (await import("@/lib/routing/ivr-snapshot.json")).default as { prompts: Record<string, string> };
+    forgetRoutingConfig();
+    const cfg = peekRoutingConfig();
+    expect(cfg.prompts.greeting).toBe(snapshot.prompts.greeting); // the saved Hindi menu
+    expect(cfg.prompts.main_language).toBe("en");
+  });
+  it("play the natural voice from the cached address when the voice is on", async () => {
+    const Flow = await import("@/lib/telephony/exotel.flow");
+    const saved = { m: process.env.EXOTEL_NATURAL_VOICE, b: process.env.APP_BASE_URL };
+    process.env.EXOTEL_NATURAL_VOICE = "on"; process.env.APP_BASE_URL = "https://telecrm.example.com";
+    try {
+      forgetRoutingConfig();
+      const g = Flow.fallbackGather();
+      expect(g.gather_prompt.audio_url).toMatch(/^https:\/\/telecrm\.example\.com\/api\/exotel\/voice\/[a-f0-9]{20}-[a-f0-9]{20}\.wav$/);
+      expect(Flow.fallbackSay().gather_prompt.audio_url).toMatch(/\/api\/exotel\/voice\/[a-f0-9]{20}\.wav$/);
+    } finally {
+      if (saved.m === undefined) delete process.env.EXOTEL_NATURAL_VOICE; else process.env.EXOTEL_NATURAL_VOICE = saved.m;
+      if (saved.b === undefined) delete process.env.APP_BASE_URL; else process.env.APP_BASE_URL = saved.b;
+    }
+  });
+});
